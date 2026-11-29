@@ -127,9 +127,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let button = statusItem?.button else { return }
         button.image = MenuBarIcon.image(for: state)
         let name = ReleaseUpdates.enabled ? "Schnaps" : "SchnapsDebug"
-        let description = "\(name) — \(L(state.title))"
-        button.toolTip = description
-        button.setAccessibilityLabel(description)
+        // A menu bar tooltip can become part of the frozen screen capture.
+        button.setAccessibilityLabel("\(name) — \(L(state.title))")
     }
 
     private var menuLanguage: String?
