@@ -26,6 +26,7 @@ enum PreferenceKey {
     static let aspectArea = "aspectInAreaTool"
     static let snapGuides = "snapToGuides"
     static let snapObjects = "snapToSelectedObjects"
+    static let snapDrawnAreas = "snapDrawnAreas"
     static let freezeScreen = "freezeScreen"
     static let screenshotFormat = "screenshotFormat"
     static let screenshotScale = "screenshotScaleTo1x"
@@ -394,6 +395,7 @@ struct SettingsView: View {
                 shortcut("Move or resize by ten units", "Add Shift")
                 shortcut("Change tolerance", "T / ⇧T")
                 shortcut("Adjust tolerance in Find Dimensions", "Scroll up / down")
+                shortcut("Toggle area snapping in Find Dimensions", "A")
                 shortcut("Switch units in Measure Area", "U")
                 shortcut("Switch measurement tool", "S")
                 shortcut("Refresh snapshot", "R")
