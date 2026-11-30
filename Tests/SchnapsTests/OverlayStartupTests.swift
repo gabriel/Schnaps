@@ -518,6 +518,10 @@ struct OverlayStartupTests {
 
     @Test func automaticAreaSnapTracksModifiersAndAcceptsFirstFrameDuringDrag() async throws {
         _ = NSApplication.shared
+        let defaults = UserDefaults.standard
+        let previousSnap = defaults.object(forKey: PreferenceKey.snapDrawnAreas)
+        defaults.removeObject(forKey: PreferenceKey.snapDrawnAreas)
+        defer { defaults.set(previousSnap, forKey: PreferenceKey.snapDrawnAreas) }
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 200),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -558,11 +562,28 @@ struct OverlayStartupTests {
         view.rightMouseUp(with: try event(.rightMouseUp, end))
         #expect(!view.showsSnapIndicator)
         #expect(view.labelControls().contains { $0.target == .selection })
+        #expect(MeasurementPreferences.snapDrawnAreas)
         view.rightMouseDown(with: try event(.rightMouseDown, end))
         view.rightMouseUp(with: try event(.rightMouseUp, end))
-        #expect(view.wantsLiveSnapshot)
-        view.mouseExited(with: try event(.mouseMoved, end))
-        #expect(!view.wantsLiveSnapshot)
+        #expect(!MeasurementPreferences.snapDrawnAreas)
+        let exactArea = CGRect(x: 20, y: 20, width: 160, height: 160)
+        #expect(view.selection == exactArea)
+
+        // The preference applies to another view and skips detection for a left-drag.
+        let manual = MeasurementView(frame: view.frame, scale: 1, snapshot: try testSnapshot(), mode: .findDimensions)
+        window.contentView = manual
+        manual.mouseDown(with: try event(.leftMouseDown, start))
+        manual.mouseDragged(with: try event(.leftMouseDragged, end))
+        #expect(!manual.showsSnapIndicator)
+        manual.mouseUp(with: try event(.leftMouseUp, end))
+        #expect(manual.selection == exactArea)
+        #expect(!manual.areaDetection.isPending)
+
+        let toggle = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "a",
+            charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+        manual.keyDown(with: toggle)
+        #expect(MeasurementPreferences.snapDrawnAreas)
 
         // Completing an area before the first capture must still snap once it arrives.
         let pending = MeasurementView(frame: view.frame, scale: 1, snapshot: nil, mode: .findDimensions)

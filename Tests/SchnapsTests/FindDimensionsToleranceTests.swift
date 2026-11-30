@@ -153,8 +153,10 @@ extension OverlayStartupTests {
         view.keyDown(with: try key(true))
         #expect(MeasurementPreferences.selectedTolerance == .medium)
 
-        view.rightMouseDown(with: try mouse(.rightMouseDown, at: point))
-        view.rightMouseUp(with: try mouse(.rightMouseUp, at: point))
+        let delete = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "\u{7F}",
+            charactersIgnoringModifiers: "\u{7F}", isARepeat: false, keyCode: 51))
+        view.keyDown(with: delete)
         #expect(view.labelControls().first { $0.target == .live }?.detail == L("Med"))
     }
 

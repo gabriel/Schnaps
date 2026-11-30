@@ -57,6 +57,7 @@ final class MeasurementView: NSView {
         let group: CGRect
     }
     private enum DragMode { case create, move, resize(CGPoint) }
+    private static let dragThreshold: CGFloat = 2
     private var dragMode = DragMode.create
     private var unit: MeasurementUnit = .points
     private(set) var mode: MeasurementMode
@@ -81,7 +82,8 @@ final class MeasurementView: NSView {
     private var guides: [(vertical: Bool, position: CGFloat)] = []
 
     private var automaticAreaSnapping: Bool {
-        mode == .findDimensions && !manualDrag && modifierFlags.intersection([.option, .shift]).isEmpty
+        mode == .findDimensions && MeasurementPreferences.snapDrawnAreas
+            && !manualDrag && modifierFlags.intersection([.option, .shift]).isEmpty
     }
     private var isCreatingFindDimensionsArea: Bool {
         guard mode == .findDimensions, dragging, case .create = dragMode else { return false }
@@ -110,7 +112,7 @@ final class MeasurementView: NSView {
         setAccessibilityRole(.group)
         setAccessibilityIdentifier("measurement-overlay")
         setAccessibilityLabel("Measurement canvas")
-        setAccessibilityHelp("Drag to measure. S switches tools, U switches units in Measure Area, Scroll up/down or T/Shift-T changes tolerance, C copies a screenshot, P saves, Enter copies dimensions, Escape exits.")
+        setAccessibilityHelp("Drag to measure. In Find Dimensions, right-click or press A to toggle area snapping. S switches tools, U switches units in Measure Area, Scroll up/down or T/Shift-T changes tolerance, C copies a screenshot, P saves, Enter copies dimensions, Escape exits.")
         appearance = MeasurementPreferences.appearance
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
@@ -223,7 +225,7 @@ final class MeasurementView: NSView {
         anchor = rounded(convert(event.locationInWindow, from: nil))
         cursor = anchor
         dragging = false
-        manualDrag = event.type == .rightMouseDown
+        manualDrag = false
         original = selection
         detectionRegion = nil
         controlDrag = nil
@@ -269,7 +271,7 @@ final class MeasurementView: NSView {
         guard pressedMouseButton == event.buttonNumber, !consumedClick else { return }
         modifierFlags = event.modifierFlags
         let point = rounded(convert(event.locationInWindow, from: nil))
-        guard dragging || hypot(point.x - anchor.x, point.y - anchor.y) >= 2 else { return }
+        guard dragging || hypot(point.x - anchor.x, point.y - anchor.y) >= Self.dragThreshold else { return }
         dragging = true
         cursor = point
         NSCursor.closedHand.set()
@@ -342,15 +344,19 @@ final class MeasurementView: NSView {
     override func rightMouseDown(with event: NSEvent) {
         pressedMouseButton = event.buttonNumber
         initialPointer = nil
+        window?.makeFirstResponder(self)
+        modifierFlags = event.modifierFlags
+        anchor = rounded(convert(event.locationInWindow, from: nil))
+        dragging = false
+        if mode == .area { beginManualDrag() }
+    }
+
+    private func beginManualDrag() {
         controlDrag = nil
         consumedClick = false
         areaDetection.cancel()
         pointerIsInside = true
-        window?.makeFirstResponder(self)
-        modifierFlags = event.modifierFlags
-        anchor = rounded(convert(event.locationInWindow, from: nil))
         cursor = anchor
-        dragging = false
         manualDrag = true
         detectionRegion = nil
         original = nil
@@ -359,14 +365,27 @@ final class MeasurementView: NSView {
         heldDimensions = nil
         liveDimensions = nil
     }
-    override func rightMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
+
+    override func rightMouseDragged(with event: NSEvent) {
+        guard pressedMouseButton == event.buttonNumber else { return }
+        if mode == .findDimensions, !dragging {
+            let point = rounded(convert(event.locationInWindow, from: nil))
+            // A short movement is still a click and should leave the current reading in place.
+            guard hypot(point.x - anchor.x, point.y - anchor.y) >= Self.dragThreshold else { return }
+            beginManualDrag()
+        }
+        mouseDragged(with: event)
+    }
+
     override func rightMouseUp(with event: NSEvent) {
         guard pressedMouseButton == event.buttonNumber else { return }
-        if dragging { mouseUp(with: event) }
-        else {
-            pressedMouseButton = nil
-            selection = nil; heldDimensions = nil; mouseMoved(with: event)
+        if dragging {
+            mouseUp(with: event)
+            return
         }
+        pressedMouseButton = nil
+        if mode == .findDimensions { toggleAreaSnap() }
+        mouseMoved(with: event)
     }
     override func flagsChanged(with event: NSEvent) {
         modifierFlags = event.modifierFlags
@@ -417,6 +436,9 @@ final class MeasurementView: NSView {
             case "s": toggleMode()
             case "r": refresh()
             case "t": cycleTolerance(backward: shift)
+            case "a" where mode == .findDimensions && !event.isARepeat
+                && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty:
+                toggleAreaSnap()
             case "c" where command: copyDimensions(css: shift)
             case "c": captureScreenshot(copy: true, togglePadding: event.modifierFlags.contains(.option))
             case "p": captureScreenshot(copy: false, togglePadding: event.modifierFlags.contains(.option))
@@ -473,6 +495,11 @@ final class MeasurementView: NSView {
         MeasurementPreferences.selectTolerance(preset)
         synchronizePreferences()
         if mode != .findDimensions { flash(toleranceTitle) }
+    }
+
+    private func toggleAreaSnap() {
+        MeasurementPreferences.snapDrawnAreas.toggle()
+        flash(MeasurementPreferences.snapDrawnAreas ? "Area snap on" : "Area snap off")
     }
 
     func synchronizeTolerance() { synchronizePreferences() }

@@ -32,6 +32,7 @@ enum MeasurementPreferences {
         PreferenceKey.showUnits: true, PreferenceKey.showIndicators: false, PreferenceKey.showCursor: true,
         PreferenceKey.aspectStyle: AspectRatioStyle.commonOnly.rawValue, PreferenceKey.aspectDistance: false,
         PreferenceKey.aspectArea: true, PreferenceKey.snapGuides: true, PreferenceKey.snapObjects: true,
+        PreferenceKey.snapDrawnAreas: true,
         PreferenceKey.freezeScreen: true, PreferenceKey.screenshotFormat: "png", PreferenceKey.screenshotScale: false,
         PreferenceKey.screenshotSound: true, PreferenceKey.screenshotPadding: 0,
         PreferenceKey.screenshotCopySound: ScreenshotSound.pop.rawValue,
@@ -79,6 +80,10 @@ enum MeasurementPreferences {
         return min(100, max(0, d.object(forKey: key) == nil ? preset.defaultThreshold : d.integer(forKey: key)))
     }
     static var tolerance: Int { threshold(selectedTolerance) }
+    static var snapDrawnAreas: Bool {
+        get { UserDefaults.standard.object(forKey: PreferenceKey.snapDrawnAreas) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: PreferenceKey.snapDrawnAreas) }
+    }
     static var toleranceScrollSensitivity: ToleranceScrollSensitivity {
         let value = UserDefaults.standard.string(forKey: PreferenceKey.toleranceScrollSensitivity)
         return value.flatMap(ToleranceScrollSensitivity.init(rawValue:)) ?? .defaultValue

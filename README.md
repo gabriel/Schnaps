@@ -20,7 +20,7 @@ Manual area measurement works without Screen Recording permission. The app runs 
 
 **Find Dimensions — ⇧⌘E**
 
-Move the pointer to measure independent horizontal and vertical distances through nearby edges. Click to hold a reading, or drag loosely around an object to snap to its foreground bounds. Press H or V to pin one distance; Space pins both. Find Dimensions uses logical screen points on every display.
+Move the pointer to measure independent horizontal and vertical distances through nearby edges. Click to hold a reading, or drag loosely around an object to snap to its foreground bounds. Right-click or press A to toggle area snapping. Schnaps remembers the setting for future drags. Press H or V to pin one distance; Space pins both. Find Dimensions uses logical screen points on every display.
 
 **Measure Area — ⇧⌘M**
 
@@ -41,6 +41,7 @@ Drag an exact rectangle. Move it by dragging inside, resize a corner, or use arr
 | Switch tools | S |
 | Change tolerance | T / Shift-T |
 | Adjust tolerance in Find Dimensions | Scroll up / down |
+| Toggle area snapping in Find Dimensions | Right-click / A |
 | Refresh snapshot and clear measurements in Find Dimensions | R |
 | Clear measurements | Command-K |
 | Close overlay | Escape |
