@@ -118,6 +118,8 @@ final class OverlayController: NSObject {
             view.initializePointer(at: pointer)
             window.makeFirstResponder(view)
             window.orderFrontRegardless()
+            // Draw the hit-testable backing before returning to the event loop.
+            window.displayIfNeeded()
         }
         onActivationChanged?(true)
         onStateChanged?(mode)

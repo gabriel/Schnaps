@@ -248,6 +248,57 @@ struct OverlayStartupTests {
         #expect(view.labelControls().contains { $0.target == .live })
     }
 
+    @Test(arguments: [false, true])
+    func frozenFindDimensionsAcceptsFirstGestureBeforeCapture(drag: Bool) async throws {
+        _ = NSApplication.shared
+        let defaults = UserDefaults.standard
+        let previousFreeze = defaults.object(forKey: PreferenceKey.freezeScreen)
+        defaults.set(true, forKey: PreferenceKey.freezeScreen)
+        defer { defaults.set(previousFreeze, forKey: PreferenceKey.freezeScreen) }
+
+        let screen = try #require(NSScreen.screens.first)
+        let id = DesignTools.displayID(screen)
+        let snapshot = try testSnapshot()
+        let captured = AsyncStream<Void>.makeStream()
+        var captures = captured.stream.makeAsyncIterator()
+        let controller = OverlayController(captureScreens: {
+            captured.continuation.yield(())
+            return [id: snapshot]
+        }, canCapture: { true })
+        defer { controller.stop() }
+        controller.toggle(mode: .findDimensions)
+
+        let window = try #require(controller.windows.first { $0.displayID == id })
+        let view = window.measurementView
+        let start = CGPoint(x: 100, y: 100)
+        let end = CGPoint(x: 140, y: 130)
+        func mouse(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil),
+                modifierFlags: [.option], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+
+        #expect(!window.canBecomeKey)
+        #expect(view.captureSnapshot == nil)
+        let down = try mouse(.leftMouseDown, at: start)
+        #expect(view.acceptsFirstMouse(for: down))
+        window.sendEvent(down)
+        if drag { window.sendEvent(try mouse(.leftMouseDragged, at: end)) }
+        window.sendEvent(try mouse(.leftMouseUp, at: drag ? end : start))
+
+        let expected = CGRect(x: 100, y: 100, width: 40, height: 30)
+        #expect(view.selection == (drag ? expected : nil))
+        #expect(view.heldDimensions == nil)
+        _ = await captures.next()
+        #expect(view.captureSnapshot != nil)
+        if drag {
+            #expect(view.selection == expected)
+        } else {
+            #expect(view.heldDimensions == snapshot.dimensions(at: start, tolerance: MeasurementPreferences.tolerance))
+            #expect(view.heldDimensions != nil)
+        }
+    }
+
     @Test func clearAndModeSwitchApplyAcrossMeasurementPanels() async throws {
         _ = NSApplication.shared
         let snapshot = try testSnapshot()

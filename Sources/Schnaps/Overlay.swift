@@ -5,6 +5,8 @@ import MeasurementCore
 final class MeasurementView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    // Frozen panels defer focus until capture completes.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var isPresentationSuppressed = false {
         didSet { needsDisplay = true }
     }
@@ -31,6 +33,7 @@ final class MeasurementView: NSView {
     private var toleranceScroll: (movement: CGFloat, unphasedTimestamp: TimeInterval?, distance: CGFloat)?
     private var liveDimensions: Dimensions?
     private(set) var heldDimensions: Dimensions?
+    private var pendingDimensionPoint: CGPoint?
     private var modifierFlags: NSEvent.ModifierFlags = []
     private var manualDrag = false
     private var cursor = CGPoint.zero
@@ -136,6 +139,10 @@ final class MeasurementView: NSView {
         guard snapshot == nil || (!dragging && heldDimensions == nil && selection == nil) else { return }
         snapshot=value
         if freeze { frozenImage = value.map { NSImage(cgImage: $0.image, size: bounds.size) } }
+        if let pendingDimensionPoint, value != nil {
+            self.pendingDimensionPoint = nil
+            heldDimensions = dimensions(at: pendingDimensionPoint)
+        }
         if detectionRegion != nil { detectSelectedArea() }
         updateLiveDimensions(); needsDisplay=true
     }
@@ -262,6 +269,7 @@ final class MeasurementView: NSView {
             return
         }
         dragMode = .create
+        pendingDimensionPoint = nil
         heldDimensions = nil
         selection = nil
         needsDisplay = true
@@ -329,7 +337,10 @@ final class MeasurementView: NSView {
         modifierFlags = event.modifierFlags
         if case .create = dragMode {
             if !dragging {
-                heldDimensions = mode == .findDimensions ? dimensions(at: anchor) : nil
+                if mode == .findDimensions {
+                    if snapshot == nil { pendingDimensionPoint = anchor }
+                    else { heldDimensions = dimensions(at: anchor) }
+                }
                 liveDimensions = nil
             } else if automaticAreaSnapping, let rect = selection {
                 detectionRegion = rect
@@ -362,6 +373,7 @@ final class MeasurementView: NSView {
         original = nil
         dragMode = .create
         selection = nil
+        pendingDimensionPoint = nil
         heldDimensions = nil
         liveDimensions = nil
     }
@@ -415,6 +427,7 @@ final class MeasurementView: NSView {
             areaDetection.cancel()
             if selection != nil { selection = nil; detectionRegion = nil }
             else if heldDimensions != nil { heldDimensions = nil }
+            else if pendingDimensionPoint != nil { pendingDimensionPoint = nil }
             else if !pinnedDistances.isEmpty { pinnedDistances.removeLast() }
             else if !pinned.isEmpty { pinned.removeLast() }
             updateLiveDimensions()
@@ -449,6 +462,7 @@ final class MeasurementView: NSView {
             case "z" where command:
                 if !pinned.isEmpty {
                     areaDetection.cancel()
+                    pendingDimensionPoint = nil
                     selection = pinned.removeLast(); detectionRegion = nil
                 }
             case "h":
@@ -599,6 +613,7 @@ final class MeasurementView: NSView {
         guides.removeAll()
         detectionRegion = nil
         selection = nil
+        pendingDimensionPoint = nil
         heldDimensions = nil
         original = nil
         toleranceScroll = nil
