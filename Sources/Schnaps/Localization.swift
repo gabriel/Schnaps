@@ -84,9 +84,11 @@ private enum SchnapsTranslations {
         Auto|自动|Auto|Auto|Auto|自動|Авто
         Hold Option to toggle padding when capturing.|截图时按住 Option 切换留白。|Mantén Opción para alternar el margen al capturar.|Maintenir Option pour changer la marge lors de la capture.|Tieni premuto Opzione per cambiare il margine durante la cattura.|撮影時に Option を押して余白を切り替えます。|Удерживайте Option при захвате, чтобы переключить отступ.
         Zero|零|Cero|Zéro|Zero|ゼロ|Нулевой
+        Lowest|最低|Mínima|Minimale|Minima|最低|Минимальный
         Low|低|Baja|Faible|Bassa|低|Низкий
         Medium|中|Media|Moyenne|Media|中|Средний
         High|高|Alta|Élevée|Alta|高|Высокий
+        Highest|最高|Máxima|Maximale|Massima|最高|Максимальный
         Default tolerance|默认容差|Tolerancia predeterminada|Tolérance par défaut|Tolleranza predefinita|既定の許容値|Допуск по умолчанию
         Off|关闭|Desactivado|Désactivé|Disattivata|オフ|Выкл.
         Scroll sensitivity|滚动灵敏度|Sensibilidad de desplazamiento|Sensibilité du défilement|Sensibilità dello scorrimento|スクロール感度|Чувствительность прокрутки

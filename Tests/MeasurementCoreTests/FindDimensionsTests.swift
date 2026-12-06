@@ -55,6 +55,21 @@ private func fixture(width: Int = 80, height: Int = 60, boxes: [(CGRect, UInt8)]
     #expect(pixels.objectBounds(in: region, tolerance: 36) == CGRect(x: 20, y: 15, width: 30, height: 25))
 }
 
+@Test func lowestToleranceDistinguishesNearlyMatchingBackgrounds() throws {
+    let canvas = CGRect(x: 0, y: 0, width: 80, height: 60)
+    let box = CGRect(x: 20, y: 15, width: 20, height: 25)
+    let pixels = try fixture(boxes: [(canvas, 44), (box, 48)])
+    let point = CGPoint(x: box.midX, y: box.midY)
+    let selection = CGRect(x: 10, y: 5, width: 50, height: 45)
+    let lowest = TolerancePreset.lowest.defaultThreshold
+    let low = TolerancePreset.low.defaultThreshold
+
+    #expect(pixels.dimensions(at: point, tolerance: lowest)?.rect == box)
+    #expect(pixels.objectBounds(in: selection, tolerance: lowest) == box)
+    #expect(pixels.dimensions(at: point, tolerance: low)?.rect == canvas)
+    #expect(pixels.objectBounds(in: selection, tolerance: low) == nil)
+}
+
 @Test func mediumToleranceDetectsSubtleEdges() throws {
     let box = CGRect(x: 20, y: 15, width: 20, height: 25)
     let pixels = try fixture(boxes: [(box, 240)])

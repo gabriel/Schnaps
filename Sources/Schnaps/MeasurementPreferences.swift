@@ -43,9 +43,11 @@ enum MeasurementPreferences {
         PreferenceKey.overlayColor: "FF375FFF", PreferenceKey.alternativeColor: "252525FF",
         PreferenceKey.guideColor: "0A84FFFF", PreferenceKey.autoContrast: true,
         PreferenceKey.toleranceZero: TolerancePreset.zero.defaultThreshold,
+        PreferenceKey.toleranceLowest: TolerancePreset.lowest.defaultThreshold,
         PreferenceKey.toleranceLow: TolerancePreset.low.defaultThreshold,
         PreferenceKey.toleranceMedium: TolerancePreset.medium.defaultThreshold,
         PreferenceKey.toleranceHigh: TolerancePreset.high.defaultThreshold,
+        PreferenceKey.toleranceHighest: TolerancePreset.highest.defaultThreshold,
     ]
     static var presentation: MeasurementPresentation {
         let d = UserDefaults.standard
@@ -60,9 +62,11 @@ enum MeasurementPreferences {
     static func toleranceKey(_ preset: TolerancePreset) -> String {
         switch preset {
         case .zero: PreferenceKey.toleranceZero
+        case .lowest: PreferenceKey.toleranceLowest
         case .low: PreferenceKey.toleranceLow
         case .medium: PreferenceKey.toleranceMedium
         case .high: PreferenceKey.toleranceHigh
+        case .highest: PreferenceKey.toleranceHighest
         }
     }
     static var selectedTolerance: TolerancePreset { selectedTolerance(in: .standard) }

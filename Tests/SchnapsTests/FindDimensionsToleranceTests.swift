@@ -7,7 +7,7 @@ extension OverlayStartupTests {
     @Test @MainActor func findDimensionsLabelShowsToleranceAndScrollAndKeyboardAdjustIt() throws {
         let defaults = UserDefaults.standard
         let keys = [PreferenceKey.selectedTolerance, PreferenceKey.tolerance,
-            PreferenceKey.toleranceMedium, PreferenceKey.toleranceHigh,
+            PreferenceKey.toleranceMedium, PreferenceKey.toleranceHighest,
             PreferenceKey.toleranceScrollSensitivity]
         let saved = keys.map { ($0, defaults.object(forKey: $0)) }
         defer {
@@ -16,7 +16,7 @@ extension OverlayStartupTests {
             }
         }
         defaults.set(27, forKey: PreferenceKey.toleranceMedium)
-        defaults.set(61, forKey: PreferenceKey.toleranceHigh)
+        defaults.set(61, forKey: PreferenceKey.toleranceHighest)
         defaults.removeObject(forKey: PreferenceKey.toleranceScrollSensitivity)
         MeasurementPreferences.selectTolerance(.medium)
         let bounds = CGRect(x: 0, y: 0, width: 800, height: 600)
@@ -83,8 +83,15 @@ extension OverlayStartupTests {
         #expect(MeasurementPreferences.selectedTolerance == .high)
         #expect(view.labelControls().first { $0.target == .live }?.detail == L("High"))
         try scroll(1)
+        try scroll(1)
+        #expect(MeasurementPreferences.selectedTolerance == .highest)
+        #expect(view.labelControls().first { $0.target == .live }?.detail == L("Highest"))
+        try scroll(1)
         try scroll(-8)
+        #expect(MeasurementPreferences.selectedTolerance == .highest)
+        try scroll(-1)
         #expect(MeasurementPreferences.selectedTolerance == .high)
+        try scroll(-1)
         try scroll(-1)
         #expect(MeasurementPreferences.selectedTolerance == .medium)
 
