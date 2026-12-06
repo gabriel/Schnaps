@@ -43,11 +43,11 @@ enum PreferenceKey {
     static let autoContrast = "automaticContrast"
     static let selectedTolerance = "selectedTolerancePreset"
     static let toleranceZero = "toleranceZero"
+    static let toleranceLowest = "toleranceLowest"
     static let toleranceLow = "toleranceLow"
-    static let toleranceMediumLow = "toleranceMediumLow"
     static let toleranceMedium = "toleranceMedium"
-    static let toleranceMediumHigh = "toleranceMediumHigh"
     static let toleranceHigh = "toleranceHigh"
+    static let toleranceHighest = "toleranceHighest"
 
 }
 
@@ -121,11 +121,11 @@ struct SettingsView: View {
     @AppStorage(PreferenceKey.selectedTolerance)
     private var selectedTolerance = MeasurementPreferences.defaultTolerance.rawValue
     @AppStorage(PreferenceKey.toleranceZero) private var zero = TolerancePreset.zero.defaultThreshold
+    @AppStorage(PreferenceKey.toleranceLowest) private var lowest = TolerancePreset.lowest.defaultThreshold
     @AppStorage(PreferenceKey.toleranceLow) private var low = TolerancePreset.low.defaultThreshold
-    @AppStorage(PreferenceKey.toleranceMediumLow) private var mediumLow = TolerancePreset.mediumLow.defaultThreshold
     @AppStorage(PreferenceKey.toleranceMedium) private var medium = TolerancePreset.medium.defaultThreshold
-    @AppStorage(PreferenceKey.toleranceMediumHigh) private var mediumHigh = TolerancePreset.mediumHigh.defaultThreshold
     @AppStorage(PreferenceKey.toleranceHigh) private var high = TolerancePreset.high.defaultThreshold
+    @AppStorage(PreferenceKey.toleranceHighest) private var highest = TolerancePreset.highest.defaultThreshold
     @ObservedObject private var recordingPermission = ScreenRecordingPermission.shared
 
     var body: some View {
@@ -161,11 +161,11 @@ struct SettingsView: View {
         } message: { Text(settingsError ?? loginItem.error ?? "") }
         .onChange(of: selectedTolerance) { _, _ in syncTolerance() }
         .onChange(of: zero) { _, _ in syncTolerance() }
+        .onChange(of: lowest) { _, _ in syncTolerance() }
         .onChange(of: low) { _, _ in syncTolerance() }
-        .onChange(of: mediumLow) { _, _ in syncTolerance() }
         .onChange(of: medium) { _, _ in syncTolerance() }
-        .onChange(of: mediumHigh) { _, _ in syncTolerance() }
         .onChange(of: high) { _, _ in syncTolerance() }
+        .onChange(of: highest) { _, _ in syncTolerance() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             loginItem.refresh()
             recordingPermission.refresh()
@@ -295,12 +295,12 @@ struct SettingsView: View {
     private var toleranceSettings: some View {
         Group {
             Section {
-                toleranceRow("Zero", value: $zero)
-                toleranceRow("Low", value: $low)
-                toleranceRow("Medium-Low", value: $mediumLow)
-                toleranceRow("Medium", value: $medium)
-                toleranceRow("Medium-High", value: $mediumHigh)
-                toleranceRow("High", value: $high)
+                toleranceRow(.zero, value: $zero)
+                toleranceRow(.lowest, value: $lowest)
+                toleranceRow(.low, value: $low)
+                toleranceRow(.medium, value: $medium)
+                toleranceRow(.high, value: $high)
+                toleranceRow(.highest, value: $highest)
             } footer: {
                 Text(L("Higher tolerance ignores subtle color differences and shadows.")).font(.footnote).padding(.top,-7)
             }
@@ -351,9 +351,10 @@ struct SettingsView: View {
         Binding(get: { Color(nsColor: NSColor(schnapsHex: value.wrappedValue) ?? .controlAccentColor) },
                 set: { value.wrappedValue=NSColor($0).schnapsHex })
     }
-    private func toleranceRow(_ title: String, value: Binding<Int>) -> some View {
-        LabeledContent(L(title)) {
-            SliderValueInput(title: L(title),
+    private func toleranceRow(_ preset: TolerancePreset, value: Binding<Int>) -> some View {
+        let title = L(preset.title)
+        return LabeledContent(title) {
+            SliderValueInput(title: title,
                 value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0) }),
                 range: 0...100, step: 1)
         }

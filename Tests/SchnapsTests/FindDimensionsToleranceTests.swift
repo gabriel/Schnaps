@@ -7,7 +7,7 @@ extension OverlayStartupTests {
     @Test @MainActor func findDimensionsLabelShowsToleranceAndScrollAndKeyboardAdjustIt() throws {
         let defaults = UserDefaults.standard
         let keys = [PreferenceKey.selectedTolerance, PreferenceKey.tolerance,
-            PreferenceKey.toleranceMedium, PreferenceKey.toleranceHigh,
+            PreferenceKey.toleranceMedium, PreferenceKey.toleranceHighest,
             PreferenceKey.toleranceScrollSensitivity]
         let saved = keys.map { ($0, defaults.object(forKey: $0)) }
         defer {
@@ -16,7 +16,7 @@ extension OverlayStartupTests {
             }
         }
         defaults.set(27, forKey: PreferenceKey.toleranceMedium)
-        defaults.set(61, forKey: PreferenceKey.toleranceHigh)
+        defaults.set(61, forKey: PreferenceKey.toleranceHighest)
         defaults.removeObject(forKey: PreferenceKey.toleranceScrollSensitivity)
         MeasurementPreferences.selectTolerance(.medium)
         let bounds = CGRect(x: 0, y: 0, width: 800, height: 600)
@@ -71,26 +71,26 @@ extension OverlayStartupTests {
         try scroll(-1, units: .pixel)
         #expect(MeasurementPreferences.selectedTolerance == .medium)
         try scroll(-23, units: .pixel)
-        #expect(MeasurementPreferences.selectedTolerance == .mediumLow)
-        #expect(view.labelControls().first { $0.target == .live }?.detail == L("Med-Low"))
+        #expect(MeasurementPreferences.selectedTolerance == .low)
+        #expect(view.labelControls().first { $0.target == .live }?.detail == L("Low"))
         try scroll(8)
-        #expect(MeasurementPreferences.selectedTolerance == .mediumLow)
+        #expect(MeasurementPreferences.selectedTolerance == .low)
         try scroll(1, timestamp: 500_000_000)
         #expect(MeasurementPreferences.selectedTolerance == .medium)
         try scroll(1)
         #expect(MeasurementPreferences.selectedTolerance == .medium)
         try scroll(1)
-        #expect(MeasurementPreferences.selectedTolerance == .mediumHigh)
-        #expect(view.labelControls().first { $0.target == .live }?.detail == L("Med-High"))
-        try scroll(1)
-        try scroll(1)
         #expect(MeasurementPreferences.selectedTolerance == .high)
         #expect(view.labelControls().first { $0.target == .live }?.detail == L("High"))
         try scroll(1)
+        try scroll(1)
+        #expect(MeasurementPreferences.selectedTolerance == .highest)
+        #expect(view.labelControls().first { $0.target == .live }?.detail == L("Highest"))
+        try scroll(1)
         try scroll(-8)
-        #expect(MeasurementPreferences.selectedTolerance == .high)
+        #expect(MeasurementPreferences.selectedTolerance == .highest)
         try scroll(-1)
-        #expect(MeasurementPreferences.selectedTolerance == .mediumHigh)
+        #expect(MeasurementPreferences.selectedTolerance == .high)
         try scroll(-1)
         try scroll(-1)
         #expect(MeasurementPreferences.selectedTolerance == .medium)
@@ -99,18 +99,18 @@ extension OverlayStartupTests {
         try scroll(-16, units: .pixel, phase: .changed)
         #expect(MeasurementPreferences.selectedTolerance == .medium)
         try scroll(-7, units: .pixel, phase: .changed)
-        #expect(MeasurementPreferences.selectedTolerance == .mediumLow)
+        #expect(MeasurementPreferences.selectedTolerance == .low)
         try scroll(-23, units: .pixel, phase: .changed)
-        #expect(MeasurementPreferences.selectedTolerance == .mediumLow)
+        #expect(MeasurementPreferences.selectedTolerance == .low)
         try scroll(0, units: .pixel, phase: .ended)
         try scroll(-80, units: .pixel, momentum: .begin)
         try scroll(-8, units: .pixel, phase: .began)
-        #expect(MeasurementPreferences.selectedTolerance == .mediumLow)
+        #expect(MeasurementPreferences.selectedTolerance == .low)
         try scroll(0, units: .pixel, phase: .ended)
 
         try scroll(12, units: .pixel)
         try scroll(12, units: .pixel, timestamp: 500_000_000)
-        #expect(MeasurementPreferences.selectedTolerance == .mediumLow)
+        #expect(MeasurementPreferences.selectedTolerance == .low)
         try scroll(12, units: .pixel, timestamp: 600_000_000)
         #expect(MeasurementPreferences.selectedTolerance == .medium)
 
@@ -118,19 +118,19 @@ extension OverlayStartupTests {
         try scroll(-48, units: .pixel, phase: .began)
         #expect(MeasurementPreferences.selectedTolerance == .medium)
         try scroll(-32, units: .pixel, phase: .changed)
-        #expect(MeasurementPreferences.selectedTolerance == .mediumLow)
+        #expect(MeasurementPreferences.selectedTolerance == .low)
         try scroll(0, units: .pixel, phase: .ended)
 
         defaults.set(ToleranceScrollSensitivity.high.rawValue, forKey: PreferenceKey.toleranceScrollSensitivity)
         try scroll(1)
         #expect(MeasurementPreferences.selectedTolerance == .medium)
         try scroll(16, units: .pixel, phase: .began)
-        #expect(MeasurementPreferences.selectedTolerance == .mediumHigh)
+        #expect(MeasurementPreferences.selectedTolerance == .high)
         try scroll(0, units: .pixel, phase: .ended)
         try scroll(-1)
         #expect(MeasurementPreferences.selectedTolerance == .medium)
         view.keyDown(with: try key())
-        #expect(MeasurementPreferences.selectedTolerance == .mediumHigh)
+        #expect(MeasurementPreferences.selectedTolerance == .high)
         view.keyDown(with: try key(true))
         #expect(MeasurementPreferences.selectedTolerance == .medium)
 
@@ -155,7 +155,7 @@ extension OverlayStartupTests {
         view.synchronizePreferences()
         try scroll(-1)
         try scroll(-80, units: .pixel, phase: .began)
-        #expect(MeasurementPreferences.selectedTolerance == .mediumHigh)
+        #expect(MeasurementPreferences.selectedTolerance == .high)
         // Keyboard controls remain available when scroll adjustment is disabled.
         view.keyDown(with: try key(true))
         #expect(MeasurementPreferences.selectedTolerance == .medium)

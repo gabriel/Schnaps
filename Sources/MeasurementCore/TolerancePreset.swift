@@ -2,15 +2,14 @@
 /// Raw values identify saved presets. The original four also map legacy thresholds.
 public enum TolerancePreset: Int, CaseIterable, Sendable {
     case zero = 0
+    case lowest = 2
     case low = 8
-    case mediumLow = 6
     case medium = 18
-    case mediumHigh = 24
-    case high = 36
+    case high = 24
+    case highest = 36
 
     public var defaultThreshold: Int {
         switch self {
-        case .low: 2
         case .medium: 12
         default: rawValue
         }
@@ -19,17 +18,17 @@ public enum TolerancePreset: Int, CaseIterable, Sendable {
     public var title: String {
         switch self {
         case .zero: "Zero"
+        case .lowest: "Lowest"
         case .low: "Low"
-        case .mediumLow: "Medium-Low"
         case .medium: "Medium"
-        case .mediumHigh: "Medium-High"
         case .high: "High"
+        case .highest: "Highest"
         }
     }
 
     public static func closest(to value: Int) -> Self {
-        let bounded = min(high.rawValue, max(zero.rawValue, value))
-        let legacyPresets: [Self] = [.zero, .low, .medium, .high]
+        let bounded = min(highest.rawValue, max(zero.rawValue, value))
+        let legacyPresets: [Self] = [.zero, .low, .medium, .highest]
         return legacyPresets.min { abs($0.rawValue - bounded) < abs($1.rawValue - bounded) } ?? .medium
     }
 
