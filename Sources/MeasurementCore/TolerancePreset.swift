@@ -8,6 +8,7 @@ public enum TolerancePreset: Int, CaseIterable, Sendable {
 
     public var defaultThreshold: Int {
         switch self {
+        case .low: 2
         case .medium: 12
         default: rawValue
         }
