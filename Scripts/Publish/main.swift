@@ -234,7 +234,7 @@ struct Manifest: Codable {
         let noteText =
             manager.fileExists(atPath: authored.path)
             ? try String(contentsOf: authored, encoding: .utf8)
-            : "Schnaps \(manifest.version)\n\n\(channel == .beta ? "Early build" : "Release") from commit \(revision).\n\nUniversal for Apple Silicon and Intel. Requires macOS 14 or later.\n"
+            : "Schnaps \(manifest.version)\n\n\(channel == .beta ? "Early build" : "Release") from commit \(revision).\n\nUniversal for Apple Silicon and Intel. Requires macOS 15 or later.\n"
         try Data(noteText.utf8).write(to: notes)
         let files = [
             dmg.path, output.appendingPathComponent("Schnaps.dmg").path, appcast.path,

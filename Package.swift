@@ -3,13 +3,23 @@ import PackageDescription
 
 let package = Package(
     name: "Schnaps",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v15)],
     products: [.executable(name: "Schnaps", targets: ["Schnaps"])],
-    dependencies: [.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1")],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+        .package(url: "https://github.com/gabriel/swift-settings-ui.git", from: "0.1.6")
+    ],
     targets: [
         .target(name: "MeasurementCore"),
-        .executableTarget(name: "Schnaps", dependencies: ["MeasurementCore", .product(name: "Sparkle", package: "Sparkle")],
-                          linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
+        .executableTarget(
+            name: "Schnaps",
+            dependencies: [
+                "MeasurementCore",
+                .product(name: "Sparkle", package: "Sparkle"),
+                .product(name: "SettingsUI", package: "swift-settings-ui")
+            ],
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
+        ),
         .testTarget(name: "MeasurementCoreTests", dependencies: ["MeasurementCore"]),
         .testTarget(name: "SchnapsTests", dependencies: ["Schnaps"])
     ]

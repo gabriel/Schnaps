@@ -27,6 +27,7 @@ private enum SchnapsTranslations {
         Appearance|外观|Apariencia|Apparence|Aspetto|外観|Оформление
         Shortcuts|快捷键|Atajos|Raccourcis|Scorciatoie|ショートカット|Сочетания клавиш
         Permissions|权限|Permisos|Autorisations|Permessi|アクセス権|Разрешения
+        About|关于|Acerca de|À propos|Informazioni|情報|О программе
         About Schnaps|关于 Schnaps|Acerca de Schnaps|À propos de Schnaps|Informazioni su Schnaps|Schnaps について|О Schnaps
         Tools|工具|Herramientas|Outils|Strumenti|ツール|Инструменты
         Find Dimensions|查找尺寸|Buscar dimensiones|Trouver les dimensions|Trova dimensioni|寸法を検出|Найти размеры

@@ -112,7 +112,6 @@ struct ShortcutEditor: View {
             ForEach([ShortcutAction.dimensions, .area]) { row($0) }
         } header: { Text("Global") } footer: {
             Text("Click a shortcut to change it. Changes apply immediately and are saved.")
-                .font(.footnote).padding(.top, -7)
         }
         Section("Design Tools · Global") {
             ForEach(ShortcutAction.allCases.filter { $0.rawValue > 2 }) { row($0) }
@@ -121,7 +120,7 @@ struct ShortcutEditor: View {
             Button("Restore Default Shortcuts") { settings.reset() }
         } footer: {
             if !settings.registrationErrors.isEmpty {
-                Text(settings.registrationErrors.joined(separator: "\n")).font(.footnote).padding(.top, -7)
+                Text(settings.registrationErrors.joined(separator: "\n"))
             }
         }
         .sheet(item: $recording, onDismiss: { settings.onRecordingChanged?(false) }) { action in

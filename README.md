@@ -8,7 +8,7 @@
 
 ## Requirements and installation
 
-macOS 14 or later. The published release is universal: Apple Silicon and Intel.
+macOS 15 or later. The app is universal for Apple Silicon and Intel.
 
 1. Download and open the DMG.
 2. Drag **Schnaps** into **Applications**, then launch it.
