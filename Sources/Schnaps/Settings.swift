@@ -44,7 +44,9 @@ enum PreferenceKey {
     static let selectedTolerance = "selectedTolerancePreset"
     static let toleranceZero = "toleranceZero"
     static let toleranceLow = "toleranceLow"
+    static let toleranceMediumLow = "toleranceMediumLow"
     static let toleranceMedium = "toleranceMedium"
+    static let toleranceMediumHigh = "toleranceMediumHigh"
     static let toleranceHigh = "toleranceHigh"
 
 }
@@ -120,7 +122,9 @@ struct SettingsView: View {
     private var selectedTolerance = MeasurementPreferences.defaultTolerance.rawValue
     @AppStorage(PreferenceKey.toleranceZero) private var zero = TolerancePreset.zero.defaultThreshold
     @AppStorage(PreferenceKey.toleranceLow) private var low = TolerancePreset.low.defaultThreshold
+    @AppStorage(PreferenceKey.toleranceMediumLow) private var mediumLow = TolerancePreset.mediumLow.defaultThreshold
     @AppStorage(PreferenceKey.toleranceMedium) private var medium = TolerancePreset.medium.defaultThreshold
+    @AppStorage(PreferenceKey.toleranceMediumHigh) private var mediumHigh = TolerancePreset.mediumHigh.defaultThreshold
     @AppStorage(PreferenceKey.toleranceHigh) private var high = TolerancePreset.high.defaultThreshold
     @ObservedObject private var recordingPermission = ScreenRecordingPermission.shared
 
@@ -158,7 +162,9 @@ struct SettingsView: View {
         .onChange(of: selectedTolerance) { _, _ in syncTolerance() }
         .onChange(of: zero) { _, _ in syncTolerance() }
         .onChange(of: low) { _, _ in syncTolerance() }
+        .onChange(of: mediumLow) { _, _ in syncTolerance() }
         .onChange(of: medium) { _, _ in syncTolerance() }
+        .onChange(of: mediumHigh) { _, _ in syncTolerance() }
         .onChange(of: high) { _, _ in syncTolerance() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             loginItem.refresh()
@@ -291,7 +297,9 @@ struct SettingsView: View {
             Section {
                 toleranceRow("Zero", value: $zero)
                 toleranceRow("Low", value: $low)
+                toleranceRow("Medium-Low", value: $mediumLow)
                 toleranceRow("Medium", value: $medium)
+                toleranceRow("Medium-High", value: $mediumHigh)
                 toleranceRow("High", value: $high)
             } footer: {
                 Text(L("Higher tolerance ignores subtle color differences and shadows.")).font(.footnote).padding(.top,-7)

@@ -1,9 +1,11 @@
 /// Shared presets for menus, settings, keyboard cycling, and scroll adjustment.
-/// Raw values identify saved presets and map legacy thresholds to a preset.
+/// Raw values identify saved presets. The original four also map legacy thresholds.
 public enum TolerancePreset: Int, CaseIterable, Sendable {
     case zero = 0
     case low = 8
+    case mediumLow = 6
     case medium = 18
+    case mediumHigh = 24
     case high = 36
 
     public var defaultThreshold: Int {
@@ -18,14 +20,17 @@ public enum TolerancePreset: Int, CaseIterable, Sendable {
         switch self {
         case .zero: "Zero"
         case .low: "Low"
+        case .mediumLow: "Medium-Low"
         case .medium: "Medium"
+        case .mediumHigh: "Medium-High"
         case .high: "High"
         }
     }
 
     public static func closest(to value: Int) -> Self {
         let bounded = min(high.rawValue, max(zero.rawValue, value))
-        return allCases.min { abs($0.rawValue - bounded) < abs($1.rawValue - bounded) } ?? .medium
+        let legacyPresets: [Self] = [.zero, .low, .medium, .high]
+        return legacyPresets.min { abs($0.rawValue - bounded) < abs($1.rawValue - bounded) } ?? .medium
     }
 
     public func stepped(by amount: Int) -> Self {

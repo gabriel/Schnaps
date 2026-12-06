@@ -748,7 +748,12 @@ final class MeasurementView: NSView {
     private func toleranceDetail(for target: ControlTarget) -> String? {
         guard target == .live else { return nil }
         let preset = MeasurementPreferences.selectedTolerance
-        return L(preset == .medium ? "Med" : preset.title)
+        switch preset {
+        case .mediumLow: return L("Med-Low")
+        case .medium: return L("Med")
+        case .mediumHigh: return L("Med-High")
+        default: return L(preset.title)
+        }
     }
     private var detailAttributes: [NSAttributedString.Key: Any] {
         [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: OverlayLabelStyle.secondaryForeground]

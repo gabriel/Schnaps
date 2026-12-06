@@ -25,10 +25,17 @@ import Testing
     defaults.set(500, forKey: PreferenceKey.toleranceHigh)
     #expect(MeasurementPreferences.threshold(.zero, in: defaults) == 0)
     #expect(MeasurementPreferences.threshold(.high, in: defaults) == 100)
-    MeasurementPreferences.selectTolerance(.high, in: defaults)
+    for preset in [TolerancePreset.mediumLow, .mediumHigh] {
+        defaults.set(41, forKey: MeasurementPreferences.toleranceKey(preset))
+        MeasurementPreferences.selectTolerance(preset, in: defaults)
+        #expect(MeasurementPreferences.selectedTolerance(in: defaults) == preset)
+        #expect(defaults.integer(forKey: PreferenceKey.tolerance) == 41)
+    }
     MeasurementPreferences.resetTolerance(in: defaults)
     #expect(MeasurementPreferences.selectedTolerance(in: defaults) == .low)
     #expect(defaults.integer(forKey: PreferenceKey.tolerance) == TolerancePreset.low.defaultThreshold)
+    #expect(MeasurementPreferences.threshold(.mediumLow, in: defaults) == 6)
+    #expect(MeasurementPreferences.threshold(.mediumHigh, in: defaults) == 24)
 }
 
 @MainActor @Test func screenshotExportPreservesCropPixelsAndSupportsRetinaScaling() throws {

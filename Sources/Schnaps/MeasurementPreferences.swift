@@ -44,7 +44,9 @@ enum MeasurementPreferences {
         PreferenceKey.guideColor: "0A84FFFF", PreferenceKey.autoContrast: true,
         PreferenceKey.toleranceZero: TolerancePreset.zero.defaultThreshold,
         PreferenceKey.toleranceLow: TolerancePreset.low.defaultThreshold,
+        PreferenceKey.toleranceMediumLow: TolerancePreset.mediumLow.defaultThreshold,
         PreferenceKey.toleranceMedium: TolerancePreset.medium.defaultThreshold,
+        PreferenceKey.toleranceMediumHigh: TolerancePreset.mediumHigh.defaultThreshold,
         PreferenceKey.toleranceHigh: TolerancePreset.high.defaultThreshold,
     ]
     static var presentation: MeasurementPresentation {
@@ -61,7 +63,9 @@ enum MeasurementPreferences {
         switch preset {
         case .zero: PreferenceKey.toleranceZero
         case .low: PreferenceKey.toleranceLow
+        case .mediumLow: PreferenceKey.toleranceMediumLow
         case .medium: PreferenceKey.toleranceMedium
+        case .mediumHigh: PreferenceKey.toleranceMediumHigh
         case .high: PreferenceKey.toleranceHigh
         }
     }

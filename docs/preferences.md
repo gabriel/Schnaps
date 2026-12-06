@@ -22,7 +22,7 @@ Copy sound and Save sound each offer Pop, Purr, Glass, and Tink, with a speaker 
 
 ## Tolerance
 
-Customize each of Zero, Low, Medium, and High from 0–100 with a slider or an editable numeric field. Typed values are clamped to that range. Choose a default preset; the menu bar, T/Shift-T, and optional scroll adjustment share this selection. Changing a preset updates active measurements immediately. Preset identity remains stable even when values overlap or are reordered.
+Customize each of the six presets from 0–100 with a slider or an editable numeric field. Typed values are clamped to that range. Choose a default preset; the menu bar, T/Shift-T, and optional scroll adjustment share this selection. Changing a preset updates active measurements immediately. Preset identity remains stable even when values overlap or are reordered.
 
 Schnaps preserves its established defaults (0, 8, 18, 36) rather than changing existing users' edge detection. Restore Defaults resets those values and selects Medium.
 

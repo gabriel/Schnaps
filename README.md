@@ -46,7 +46,7 @@ Drag an exact rectangle. Move it by dragging inside, resize a corner, or use arr
 | Clear measurements | Command-K |
 | Close overlay | Escape |
 
-Color tolerance has four presets: Zero, Low, Medium, and High. Choose one in the menu bar or Tolerance settings. Scroll during Find Dimensions to move between presets; disable this in Tolerance settings if preferred. Measurements respond immediately, while pins and manually drawn rectangles retain their geometry.
+Color tolerance has six presets: Zero, Low, Medium-Low, Medium, Medium-High, and High. Choose one in the menu bar or Tolerance settings. Scroll during Find Dimensions to move between presets; disable this in Tolerance settings if preferred. Measurements respond immediately, while pins and manually drawn rectangles retain their geometry.
 
 Activation shows only the measurement canvas, without a toolbar, permanent hint banner, or screen dimming. Use keyboard shortcuts to change tools, units, tolerance, and other options.
 
