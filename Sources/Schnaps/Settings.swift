@@ -130,7 +130,7 @@ struct SettingsView: View {
     @ObservedObject private var recordingPermission = ScreenRecordingPermission.shared
 
     var body: some View {
-        SettingsSplitView(selection: $navigation.pane, sidebarWidth: (170, 190, 230)) {
+        SettingsSplitView(selection: $navigation.pane, sidebarWidth: (170, 190, 230), sidebarBackground: .clear) {
             ForEach(SettingsPane.allCases) { pane in
                 let title = L(pane == .about ? "About" : pane.rawValue)
                 SettingsSidebarRow(LocalizedStringKey(title), systemImage: pane.symbol, value: pane)
