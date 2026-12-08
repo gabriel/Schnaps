@@ -71,7 +71,7 @@ var info: [String: Any] = [
     "CFBundleShortVersionString": release["version"]!, "CFBundleVersion": release["build"]!,
     "SchnapsBuildConfiguration": configuration,
     "SchnapsUpdateChannel": release["defaultChannel"] ?? "stable",
-    "CFBundleIconFile": "Schnaps", "CFBundleIconName": "Schnaps", "LSMinimumSystemVersion": "14.0",
+    "CFBundleIconFile": "Schnaps", "CFBundleIconName": "Schnaps", "LSMinimumSystemVersion": "15.0",
     "LSUIElement": true, "NSHighResolutionCapable": true,
     "NSScreenCaptureUsageDescription": "Schnaps captures your displays to detect edges and measure screen elements. Images stay on your Mac unless you explicitly export or share them."
 ]
@@ -92,9 +92,11 @@ if manager.fileExists(atPath:fontDestination.path) { try manager.removeItem(at:f
 try manager.copyItem(at:root.appendingPathComponent("Assets/Fonts/FontAwesome.otf"),to:fontDestination)
 let acknowledgements = resources.appendingPathComponent("Acknowledgements")
 try manager.createDirectory(at: acknowledgements, withIntermediateDirectories: true)
-let sparkleLicense = acknowledgements.appendingPathComponent("Sparkle-LICENSE.txt")
-if manager.fileExists(atPath: sparkleLicense.path) { try manager.removeItem(at: sparkleLicense) }
-try manager.copyItem(at: root.appendingPathComponent(".build/checkouts/Sparkle/LICENSE"), to: sparkleLicense)
+for checkout in ["Sparkle", "swift-settings-ui"] {
+    let destination = acknowledgements.appendingPathComponent("\(checkout)-LICENSE.txt")
+    if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
+    try manager.copyItem(at: root.appendingPathComponent(".build/checkouts/\(checkout)/LICENSE"), to: destination)
+}
 for source in try manager.contentsOfDirectory(at:root.appendingPathComponent("Assets/Licenses"),includingPropertiesForKeys:nil) where source.pathExtension == "txt" {
     let target=acknowledgements.appendingPathComponent(source.lastPathComponent)
     if manager.fileExists(atPath:target.path) { try manager.removeItem(at:target) }

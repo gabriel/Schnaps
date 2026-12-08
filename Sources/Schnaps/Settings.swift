@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import MeasurementCore
+import SettingsUI
 
 enum MeasurementMode: String, CaseIterable {
     case area = "Measure Area"
@@ -129,17 +130,16 @@ struct SettingsView: View {
     @ObservedObject private var recordingPermission = ScreenRecordingPermission.shared
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $navigation.pane) {
-                ForEach(SettingsPane.allCases) { pane in
-                    Label(L(pane.rawValue), systemImage: pane.symbol).tag(pane)
-                }
+        SettingsSplitView(selection: $navigation.pane, sidebarWidth: (170, 190, 230), sidebarBackground: .clear) {
+            ForEach(SettingsPane.allCases) { pane in
+                let title = L(pane == .about ? "About" : pane.rawValue)
+                SettingsSidebarRow(LocalizedStringKey(title), systemImage: pane.symbol, value: pane)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .help(title)
             }
-            .listStyle(.sidebar)
-            .toolbar(removing: .sidebarToggle)
-            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 230)
         } detail: {
-            Form {
+            SettingsForm {
                 switch navigation.pane ?? .general {
                 case .general: general
                 case .screenshots: screenshots
@@ -150,7 +150,6 @@ struct SettingsView: View {
                 case .about: about
                 }
             }
-            .formStyle(.grouped)
             .navigationTitle(L((navigation.pane ?? .general).rawValue))
         }
         .id(language)
@@ -175,11 +174,11 @@ struct SettingsView: View {
     private var general: some View {
         Group {
             Section {
-                Picker(L("Default tool"), selection: $defaultTool) {
+                SettingsPicker(LocalizedStringKey(L("Default tool")), selection: $defaultTool) {
                     ForEach(MeasurementMode.allCases, id: \.rawValue) { Text(L($0.rawValue)).tag($0.rawValue) }
                 }
                 .help(L("Move the pointer to measure distances between edges. Drag around an object to find its bounds."))
-                Picker(L("Language"), selection: $language) {
+                SettingsPicker(LocalizedStringKey(L("Language")), selection: $language) {
                     Text(L("System Default")).tag("system")
                     Text(L("English")).tag("en"); Text(L("简体中文")).tag("zh-Hans")
                     Text(L("Español")).tag("es"); Text(L("Français")).tag("fr")
@@ -192,16 +191,15 @@ struct SettingsView: View {
             } header: { Text(L("General")) } footer: {
                 if loginItem.needsApproval {
                     Text(L("Approve Schnaps in System Settings → Login Items."))
-                        .font(.footnote).padding(.top, -7)
                 }
             }
             Section(L("Measurement")) {
-                Picker(L("Retina measurements"), selection: retinaBinding) {
+                SettingsPicker(LocalizedStringKey(L("Retina measurements")), selection: retinaBinding) {
                     Text(L("Points")).tag("pt")
                     Text(L("Points (rounded)")).tag("rounded")
                     Text(L("Display pixels")).tag("px")
                 }
-                Picker(L("Clipboard format"), selection: $clipboardFormat) {
+                SettingsPicker(LocalizedStringKey(L("Clipboard format")), selection: $clipboardFormat) {
                     ForEach(ClipboardFormat.allCases, id: \.rawValue) { Text(L($0.title)).tag($0.rawValue) }
                 }
                 Toggle(L("Display units"), isOn: $showUnits)
@@ -211,7 +209,7 @@ struct SettingsView: View {
                     .help(L("Keep a still screen while measuring."))
             }
             Section(L("Aspect ratio")) {
-                Picker(L("Aspect ratio"), selection: $aspectStyle) {
+                SettingsPicker(LocalizedStringKey(L("Aspect ratio")), selection: $aspectStyle) {
                     ForEach(AspectRatioStyle.allCases, id: \.rawValue) { Text(L($0.title)).tag($0.rawValue) }
                 }
                 Toggle(L("Show in Find Dimensions"), isOn: $aspectDistance)
@@ -232,13 +230,13 @@ struct SettingsView: View {
                         Label(URL(fileURLWithPath: screenshotFolder).lastPathComponent, systemImage: "folder")
                     }.help(screenshotFolder)
                 }
-                Picker(L("File format"), selection: $screenshotFormat) {
+                SettingsPicker(LocalizedStringKey(L("File format")), selection: $screenshotFormat) {
                     Text(L("PNG")).tag("png"); Text(L("JPEG")).tag("jpg")
                 }
                 Toggle(L("Scale Retina screenshots to 1x"), isOn: $screenshotScale)
                 Toggle(L("Play sounds"), isOn: $screenshotSound)
                 HStack {
-                    Picker(L("Copy sound"), selection: $screenshotCopySound) {
+                    SettingsPicker(LocalizedStringKey(L("Copy sound")), selection: $screenshotCopySound) {
                         ForEach(ScreenshotSound.allCases, id: \.rawValue) { sound in
                             Text(sound.rawValue).tag(sound.rawValue)
                         }
@@ -253,7 +251,7 @@ struct SettingsView: View {
                 }
                 .disabled(!screenshotSound)
                 HStack {
-                    Picker(L("Save sound"), selection: $screenshotSaveSound) {
+                    SettingsPicker(LocalizedStringKey(L("Save sound")), selection: $screenshotSaveSound) {
                         ForEach(ScreenshotSound.allCases, id: \.rawValue) { sound in
                             Text(sound.rawValue).tag(sound.rawValue)
                         }
@@ -286,8 +284,9 @@ struct SettingsView: View {
                             .toggleStyle(.checkbox)
                     }.frame(maxWidth: 340)
                 }
+                .accessibilityElement(children: .contain)
             } header: { Text(L("Export")) } footer: {
-                Text(L("Hold Option to toggle padding when capturing.")).font(.footnote).padding(.top,-7)
+                Text(L("Hold Option to toggle padding when capturing."))
             }
         }
     }
@@ -302,13 +301,13 @@ struct SettingsView: View {
                 toleranceRow(.high, value: $high)
                 toleranceRow(.highest, value: $highest)
             } footer: {
-                Text(L("Higher tolerance ignores subtle color differences and shadows.")).font(.footnote).padding(.top,-7)
+                Text(L("Higher tolerance ignores subtle color differences and shadows."))
             }
             Section {
-                Picker(L("Default tolerance"), selection: $selectedTolerance) {
+                SettingsPicker(LocalizedStringKey(L("Default tolerance")), selection: $selectedTolerance) {
                     ForEach(TolerancePreset.allCases, id: \.rawValue) { Text(L($0.title)).tag($0.rawValue) }
                 }
-                Picker(L("Scroll sensitivity"), selection: $toleranceScrollSensitivity) {
+                SettingsPicker(LocalizedStringKey(L("Scroll sensitivity")), selection: $toleranceScrollSensitivity) {
                     ForEach(ToleranceScrollSensitivity.allCases, id: \.self) { Text(L($0.rawValue)).tag($0) }
                 }
             } footer: {
@@ -321,7 +320,7 @@ struct SettingsView: View {
     private var appearanceSettings: some View {
         Group {
             Section(L("Interface")) {
-                Picker(L("Appearance"), selection: $appearance) {
+                SettingsPicker(LocalizedStringKey(L("Appearance")), selection: $appearance) {
                     Text(L("System Appearance")).tag("system")
                     Text(L("Light")).tag("light"); Text(L("Dark")).tag("dark")
                 }
@@ -337,7 +336,7 @@ struct SettingsView: View {
                     Text(L("Press X while measuring to switch colors."))
                     Button(L("Restore Defaults")) { MeasurementPreferences.resetAppearance() }
                         .buttonStyle(.bordered).controlSize(.regular).font(.body)
-                }.font(.footnote).padding(.top,-7)
+                }
             }
         }
     }
@@ -454,11 +453,9 @@ struct SettingsView: View {
                     Link("Website", destination: URL(string: "https://getschnaps.com")!)
                     Link("Source Code", destination: URL(string: "https://github.com/rel-me/Schnaps")!)
                 }
-                .font(.footnote)
-                .padding(.top, -7)
             }
             Section {
-                Picker("Channel", selection: $updates.channel) {
+                SettingsPicker("Channel", selection: $updates.channel) {
                     ForEach(UpdateChannel.allCases, id: \.rawValue) { Text($0.title).tag($0) }
                 }
                 .disabled(!updates.canCheckForUpdates)
@@ -472,10 +469,8 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     if !updates.supportsUpdates {
                         Text("Updates are available in the installed release app. Rebuild this development app to update it.")
-                            .font(.footnote).padding(.top, -7)
                     } else if updates.channel == .beta {
                         Text("Early builds. Stable resumes with the next newer stable release.")
-                            .font(.footnote).padding(.top, -7)
                     }
                     Button("Check for Updates…", action: updates.checkForUpdates)
                         .disabled(!updates.canCheckForUpdates)
@@ -495,5 +490,8 @@ struct SettingsView: View {
 
     private func shortcut(_ title: String, _ keys: String) -> some View {
         LabeledContent(L(title)) { Text(keys).foregroundStyle(.secondary) }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(Text(L(title)))
+            .accessibilityValue(Text(keys))
     }
 }
