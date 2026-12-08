@@ -1,8 +1,12 @@
 """Exercise release gates using disposable local Git repositories; never publish."""
+import json
+import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 SOURCE = pathlib.Path(__file__).resolve().parent.parent
@@ -94,6 +98,89 @@ class ReleaseSourceTests(unittest.TestCase):
         self.guard()
         self.run_command("git", "remote", "set-url", "origin", str(self.remote / "missing"))
         self.guard()
+
+
+
+class PublisherRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = pathlib.Path(directory.name)
+        self.binary = SOURCE / "build/tools/schnaps-release"
+        (self.root / "Config").mkdir()
+        shutil.copy(SOURCE / "Config/Release.json", self.root / "Config")
+        (self.root / ".build/artifacts/sparkle/Sparkle/bin").mkdir(parents=True)
+        (self.root / "Scripts").mkdir()
+        (self.root / "Scripts/check-release-source.sh").write_text("exit 0\n")
+        self.commands = self.root / "bin"
+        self.commands.mkdir()
+        self.environment = dict(os.environ, PATH=str(self.commands) + os.pathsep + os.environ["PATH"])
+        self.environment.pop("SCHNAPS_SIGN_IDENTITY", None)
+        self.revision = "a" * 40
+        self.stub("git", f"echo {self.revision}")
+        self.stub("gh", "echo '[]'")
+        self.lock = self.root / "build/Publish.lock"
+
+    def stub(self, command, script):
+        path = self.commands / command
+        path.write_text("#!/bin/sh\n" + script + "\n")
+        path.chmod(0o755)
+
+    def publish(self, *args):
+        return subprocess.run(
+            [self.binary, "beta", *args], cwd=self.root, env=self.environment, capture_output=True, text=True,
+            timeout=15,
+        )
+
+    def test_releases_lock_on_kill_and_reuses_lock_file(self):
+        self.stub("gh", "touch planning; exec sleep 30")
+        with subprocess.Popen([self.binary, "beta", "--plan"], cwd=self.root, env=self.environment,
+                              start_new_session=True) as publisher:
+            try:
+                # Wait until the publisher reaches GitHub, which happens after it takes the lock.
+                deadline = time.monotonic() + 10
+                while not (self.root / "planning").exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue((self.root / "planning").exists())
+                locked = self.publish("--plan")
+                self.assertEqual(locked.returncode, 1)
+                self.assertIn("Another publisher is running", locked.stderr)
+                inode = self.lock.stat().st_ino
+            finally:
+                os.killpg(publisher.pid, signal.SIGKILL)
+                publisher.wait(timeout=5)
+
+        self.stub("gh", "echo '[]'")
+        for _ in range(2):
+            retry = self.publish("--plan")
+            self.assertEqual(retry.returncode, 0, retry.stderr)
+            self.assertEqual(self.lock.stat().st_ino, inode)
+
+    def test_legacy_directory_reports_manual_migration(self):
+        self.lock.mkdir(parents=True)
+        result = self.publish("--plan")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("legacy build/Publish.lock directory", result.stderr)
+        self.assertTrue(self.lock.is_dir())
+
+    def test_unpublished_package_from_another_commit_is_rebuilt(self):
+        config = json.loads((self.root / "Config/Release.json").read_text())
+        version = config["version"] + "-beta.1"
+        output = self.root / "build/releases" / version
+        output.mkdir(parents=True)
+        marker = output / "packaged.txt"
+        marker.touch()
+        manifest = output / "release-manifest.json"
+        manifest.write_text(json.dumps({
+            "revision": "b" * 40, "version": version, "channel": "beta", "build": int(config["build"]),
+        }))
+        self.stub("security", "exit 42")
+
+        # Stop before signing or uploading, after the publisher has prepared the output.
+        result = self.publish()
+        self.assertIn("security failed (42)", result.stderr)
+        self.assertFalse(marker.exists())
+        self.assertEqual(json.loads(manifest.read_text())["revision"], self.revision)
 
 
 if __name__ == "__main__":

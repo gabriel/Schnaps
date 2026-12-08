@@ -87,7 +87,9 @@ If publication fails after packaging, keep `build/releases/<version>/` and resum
 make beta ARGS='--resume 0.6.3-beta.1'
 ```
 
-Resume validates the manifest, checksums, stapling, code signature, appcast signature, and archive signature before publishing. It can finish a draft or repair a missing combined-feed upload without changing public archive bytes. If packaging failed before uploading anything, a fresh invocation can rebuild the unpublished local output. Remove `build/Publish.lock` manually only after verifying a crashed publisher is no longer running.
+Resume validates the manifest, checksums, stapling, code signature, appcast signature, and archive signature before publishing. It can finish a draft or repair a missing combined-feed upload without changing public archive bytes. A fresh invocation can rebuild unpublished local output. It only reuses a completed package that matches the current release plan, including the commit.
+
+macOS releases the lock when the publisher exits, even if interrupted. Leave the `build/Publish.lock` file in place so publishers share the same lock. If an earlier publisher left a `build/Publish.lock` directory, verify its publisher has stopped and remove the directory once with `rmdir build/Publish.lock`.
 
 For stable releases, update `Config/Release.json` to the intended stable version and publish from merged `main` with `make release`. The same publisher updates both the legacy stable assets and combined channel feed. The allocated build number is always higher than all known stable/beta builds, even when the checked-in build was lower. Authored notes in `releases/<version>.md` are embedded; otherwise a concise commit-based note is generated.
 

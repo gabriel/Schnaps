@@ -6,7 +6,7 @@ struct GitHubRelease: Decodable {
     let isDraft: Bool
     let isPrerelease: Bool
 }
-struct Manifest: Codable {
+struct Manifest: Codable, Equatable {
     let version: String
     let build: Int
     let channel: String
@@ -67,12 +67,22 @@ struct Manifest: Codable {
         }
         let lock = root.appendingPathComponent("build/Publish.lock")
         try manager.createDirectory(at: lock.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard mkdir(lock.path, 0o700) == 0 else {
-            throw PublishError(
-                "Another publisher is running (build/Publish.lock). Remove a stale lock only after its process has stopped."
-            )
+        let descriptor = open(lock.path, O_WRONLY | O_CREAT | O_EXLOCK | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard descriptor >= 0 else {
+            let failure = errno
+            switch failure {
+            case EWOULDBLOCK:
+                throw PublishError("Another publisher is running (build/Publish.lock).")
+            case EISDIR:
+                throw PublishError(
+                    "Found a legacy build/Publish.lock directory. Remove it with rmdir only after verifying its publisher has stopped."
+                )
+            default:
+                throw PublishError("Could not lock build/Publish.lock: \(String(cString: strerror(failure))).")
+            }
         }
-        defer { try? manager.removeItem(at: lock) }
+        // Keep the file so all invocations lock the same inode. macOS releases the lock when the descriptor closes.
+        defer { close(descriptor) }
         let temporary = root.appendingPathComponent("build/Publish-\(UUID().uuidString)")
         try manager.createDirectory(at: temporary, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: temporary) }
@@ -182,7 +192,10 @@ struct Manifest: Codable {
             throw PublishError("Release \(tag) already exists; use --resume \(manifest.version).")
         }
         let ready = output.appendingPathComponent("packaged.txt")
-        if !manager.fileExists(atPath: ready.path) {
+        let manifestURL = output.appendingPathComponent("release-manifest.json")
+        let packagedManifest = try? JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifestURL))
+        let reusePackage = manager.fileExists(atPath: ready.path) && packagedManifest == manifest
+        if !reusePackage {
             guard existing == nil else {
                 throw PublishError(
                     "Cannot rebuild files already uploaded to a release. Restore the original packaged artifacts before resuming."
@@ -193,7 +206,7 @@ struct Manifest: Codable {
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(manifest).write(to: output.appendingPathComponent("release-manifest.json"))
+        try encoder.encode(manifest).write(to: manifestURL)
         let configURL = output.appendingPathComponent("Release.json")
         try encoder.encode(config).write(to: configURL)
         runner.environment["SCHNAPS_RELEASE_CONFIG"] = configURL.path
@@ -209,7 +222,7 @@ struct Manifest: Codable {
             }
             runner.environment["SCHNAPS_SIGN_IDENTITY"] = identities[0]
         }
-        if !manager.fileExists(atPath: ready.path) {
+        if !reusePackage {
             let profile = runner.environment["SCHNAPS_NOTARY_PROFILE"] ?? "Schnaps"
             try NotarizationPreflight.validate(runner: runner, profile: profile)
             try runner.run(["swift", "Scripts/release.swift"])
