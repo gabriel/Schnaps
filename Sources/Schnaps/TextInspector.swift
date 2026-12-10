@@ -1,6 +1,7 @@
 import AppKit
 import CoreText
 import MeasurementCore
+import SettingsUI
 import SwiftUI
 
 private struct UnicodeMatch: Identifiable, Sendable {
@@ -23,8 +24,28 @@ private final class TextInspectorSession: ObservableObject {
   @Published var fontSize = 32.0
 }
 
+private enum TextPane: String, CaseIterable {
+  case convert = "Convert"
+  case unicode = "Unicode"
+  case characters = "Characters"
+  case glyphs = "Glyphs"
+  case palette = "Palette"
+
+  var symbol: String {
+    switch self {
+    case .convert: "arrow.left.arrow.right"
+    case .unicode: "magnifyingglass"
+    case .characters: "text.magnifyingglass"
+    case .glyphs: "textformat.size"
+    case .palette: "star"
+    }
+  }
+}
+
 struct TextInspectorView: View {
+  @State private var pane: TextPane? = .convert
   @ObservedObject private var session = TextInspectorSession.shared
+  @State private var fileError: String?
   @State private var error: String?
   @State private var matches: [UnicodeMatch] = []
   @State private var searching = false
@@ -40,12 +61,62 @@ struct TextInspectorView: View {
       ?? .systemFont(ofSize: max(6, min(300, session.fontSize)))
   }
   var body: some View {
-    Section("Convert text") {
-      TextEditor(text: $session.input).font(.system(.body, design: .monospaced)).frame(
-        minHeight: 90
-      )
-      .accessibilityLabel("Input text")
-      Picker("Format", selection: $session.format) {
+    SettingsSplitView(selection: $pane, sidebarWidth: (180, 195, 220), sidebarBackground: .clear) {
+      ForEach(TextPane.allCases, id: \.self) { pane in
+        SettingsSidebarRow(LocalizedStringKey(pane.rawValue), systemImage: pane.symbol, value: pane)
+          .lineLimit(1)
+          .minimumScaleFactor(0.85)
+          .help(pane.rawValue)
+      }
+    } detail: {
+      ScrollViewReader { scroll in
+        SettingsForm {
+          Section {
+            editor($session.input, label: "Input text")
+            if let fileError { Text(fileError).foregroundStyle(.red) }
+          } header: {
+            HStack {
+              Text("Input text")
+              Spacer()
+              Button(action: openTextFile) {
+                Label("Open File…", systemImage: "folder")
+              }
+              .buttonStyle(.link)
+              .font(.body)
+            }
+            .id("inputHeading")
+          }
+          switch pane ?? .convert {
+          case .convert: conversion
+          case .unicode: unicodeSearch
+          case .characters: characters
+          case .glyphs: glyphs
+          case .palette: palette
+          }
+        }
+        .onChange(of: pane) { scroll.scrollTo("inputHeading", anchor: .top) }
+      }
+      .task(id: [pane?.rawValue ?? "", session.query, session.fontName]) {
+        if pane == .unicode { await search() }
+      }
+      .navigationTitle((pane ?? .convert).rawValue)
+    }
+    .frame(minWidth: 650, minHeight: 400)
+  }
+
+  private func editor(_ text: Binding<String>, label: String) -> some View {
+    TextEditor(text: text)
+      .font(.system(.body, design: .monospaced))
+      .scrollContentBackground(.hidden)
+      .frame(height: 96)
+      .padding(4)
+      .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 5))
+      .accessibilityLabel(label)
+  }
+
+  @ViewBuilder private var conversion: some View {
+    Section("Conversion") {
+      SettingsPicker("Format", selection: $session.format) {
         ForEach(TextEncodingFormat.allCases, id: \.self) { Text($0.rawValue).tag($0) }
       }
       HStack {
@@ -59,6 +130,7 @@ struct TextInspectorView: View {
             error = nil
           } catch { self.error = error.localizedDescription }
         }
+        Spacer()
         Button("Repair UTF-8") {
           if let repaired = TextCodec.repairMojibake(session.input) {
             session.output = repaired
@@ -68,34 +140,43 @@ struct TextInspectorView: View {
           }
         }
       }
-      TextEditor(text: $session.output).font(.system(.body, design: .monospaced)).frame(
-        minHeight: 90
-      )
-      .accessibilityLabel("Converted text")
+      if let error { Text(error).foregroundStyle(.red) }
+    }
+    Section("Result") {
+      editor($session.output, label: "Converted text")
       HStack {
         Button("Copy Result") {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString(session.output, forType: .string)
         }
         Button("Use Result") { session.input = session.output }
-        Button("Open Text File…") {
-          let panel = NSOpenPanel()
-          panel.allowsMultipleSelection = false
-          guard panel.runModal() == .OK, let url = panel.url else { return }
-          do {
-            let data = try Data(contentsOf: url)
-            guard data.count <= 1_000_000, let text = String(data: data, encoding: .utf8) else {
-              throw TextCodecError.invalid("Choose a UTF-8 text file up to 1 MB.")
-            }
-            session.input = text
-          } catch { self.error = error.localizedDescription }
-        }
       }
-      if let error { Text(error).foregroundStyle(.red) }
+      .disabled(session.output.isEmpty)
     }
-    Section("Unicode") {
+  }
+
+  private func openTextFile() {
+    let panel = NSOpenPanel()
+    panel.allowsMultipleSelection = false
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    do {
+      let data = try Data(contentsOf: url)
+      guard data.count <= 1_000_000, let text = String(data: data, encoding: .utf8) else {
+        throw TextCodecError.invalid("Choose a UTF-8 text file up to 1 MB.")
+      }
+      session.input = text
+      fileError = nil
+    } catch { fileError = error.localizedDescription }
+  }
+
+  private var unicodeSearch: some View {
+    Section("Unicode search") {
       TextField("Search name, character, or U+code", text: $session.query)
-      if searching { ProgressView().controlSize(.small) }
+      if searching {
+        ProgressView().controlSize(.small).accessibilityLabel("Searching Unicode")
+      } else if !session.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && matches.isEmpty {
+        Text("No matching characters").foregroundStyle(.secondary)
+      }
       ForEach(matches.prefix(60)) { match in
         LabeledContent {
           Button(match.name) {
@@ -110,8 +191,20 @@ struct TextInspectorView: View {
         }
       }
     }
-    .task(id: session.query + "|" + session.fontName) { await search() }
+  }
+
+  @ViewBuilder private var characters: some View {
+    Section("Normalization") {
+      ViewThatFits(in: .horizontal) {
+        HStack { normalizationActions }
+        VStack(alignment: .leading) { normalizationActions }
+      }
+      .disabled(session.input.isEmpty)
+    }
     Section("Characters in text") {
+      if session.input.isEmpty {
+        Text("Enter text to inspect its characters.").foregroundStyle(.secondary)
+      }
       ForEach(Array(session.input.unicodeScalars.prefix(100).enumerated()), id: \.offset) {
         _, scalar in
         VStack(alignment: .leading, spacing: 3) {
@@ -123,34 +216,45 @@ struct TextInspectorView: View {
           ).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
         }
       }
-      HStack {
-        Button("Compose NFC") {
-          session.input = session.input.precomposedStringWithCanonicalMapping
-        }
-        Button("Decompose NFD") {
-          session.input = session.input.decomposedStringWithCanonicalMapping
-        }
-        Button("Compatibility NFKC") {
-          session.input = session.input.precomposedStringWithCompatibilityMapping
-        }
-      }
     }
-    Section("Glyph metrics") {
-      Picker("Font", selection: $session.fontName) {
+  }
+
+  @ViewBuilder private var normalizationActions: some View {
+    Button("Compose NFC") {
+      session.input = session.input.precomposedStringWithCanonicalMapping
+    }
+    Button("Decompose NFD") {
+      session.input = session.input.decomposedStringWithCanonicalMapping
+    }
+    Button("Compatibility NFKC") {
+      session.input = session.input.precomposedStringWithCompatibilityMapping
+    }
+  }
+
+  @ViewBuilder private var glyphs: some View {
+    Section("Typeface") {
+      SettingsPicker("Font", selection: $session.fontName) {
         ForEach(NSFontManager.shared.availableFontFamilies.sorted(), id: \.self) {
           Text($0).tag($0)
         }
       }
-      TextField("Size (pt)", value: $session.fontSize, format: .number)
+      LabeledContent("Size") {
+        SliderValueInput(title: "Font size", value: $session.fontSize, range: 6...300, unit: "pt")
+      }
       ColorPicker("Foreground", selection: $foreground)
       ColorPicker("Background", selection: $background)
+    }
+    Section("Glyph preview") {
       Text(session.input.isEmpty ? "Ag" : session.input).font(Font(font)).foregroundStyle(
         foreground
       ).padding(8)
         .frame(maxWidth: .infinity, alignment: .leading).background(background)
       Text(metrics).monospacedDigit().textSelection(.enabled)
     }
-    Section("Character palette") {
+  }
+
+  private var palette: some View {
+    Section("Saved characters") {
       Button("Save Input to Palette") {
         for character in session.input {
           let value = String(character)
@@ -160,6 +264,10 @@ struct TextInspectorView: View {
         UserDefaults.standard.set(favoriteFonts, forKey: "characterPaletteFonts")
         favorites = Array(favorites.prefix(200))
         UserDefaults.standard.set(favorites, forKey: "characterPalette")
+      }
+      .disabled(session.input.isEmpty)
+      if favorites.isEmpty {
+        Text("Save characters from the input to reuse them here.").foregroundStyle(.secondary)
       }
       ForEach(favorites, id: \.self) { value in
         HStack {
