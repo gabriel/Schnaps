@@ -63,7 +63,7 @@ final class ToolOverlayController: NSObject, NSWindowDelegate, NSPopoverDelegate
             popover.delegate = self
             popover.contentSize = NSSize(width: 440, height: 520)
             popover.contentViewController = NSHostingController(rootView:
-                Form { ToolInspectorView() }.formStyle(.grouped).frame(width: 440, height: 520))
+                ToolInspectorView().frame(width: 440, height: 520))
             inspector = popover
         }
         inspector?.show(relativeTo: inspectorButton.bounds, of: inspectorButton, preferredEdge: .minY)
@@ -203,12 +203,15 @@ final class TextInspectorWindow {
         // A floating design canvas must stop intercepting input before this window opens.
         DesignTools.shared.editing = false
         if window == nil {
-            let window = AppWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 650),
-                                  styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            let window = AppWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 600),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             window.title = "Text Inspector"
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.toolbarStyle = .unified
             window.isReleasedWhenClosed = false
-            window.minSize = NSSize(width: 540, height: 420)
-            window.contentViewController = NSHostingController(rootView: Form { TextInspectorView() }.formStyle(.grouped))
+            window.minSize = NSSize(width: 650, height: 420)
+            window.contentViewController = NSHostingController(rootView: TextInspectorView())
             window.center()
             window.setFrameAutosaveName("SchnapsTextInspector")
             self.window = window
