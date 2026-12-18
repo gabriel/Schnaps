@@ -7,7 +7,7 @@ let package = Package(
     products: [.executable(name: "Schnaps", targets: ["Schnaps"])],
     dependencies: [
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
-        .package(url: "https://github.com/gabriel/swift-settings-ui.git", from: "0.1.6")
+        .package(url: "https://github.com/gabriel/swift-settings-ui.git", from: "0.1.8")
     ],
     targets: [
         .target(name: "MeasurementCore"),

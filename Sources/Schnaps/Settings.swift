@@ -130,7 +130,7 @@ struct SettingsView: View {
     @ObservedObject private var recordingPermission = ScreenRecordingPermission.shared
 
     var body: some View {
-        SettingsSplitView(selection: $navigation.pane, sidebarWidth: (170, 190, 230), sidebarBackground: .clear) {
+        SettingsSplitView(selection: $navigation.pane) {
             ForEach(SettingsPane.allCases) { pane in
                 let title = L(pane == .about ? "About" : pane.rawValue)
                 SettingsSidebarRow(LocalizedStringKey(title), systemImage: pane.symbol, value: pane)
@@ -174,20 +174,23 @@ struct SettingsView: View {
     private var general: some View {
         Group {
             Section {
-                SettingsPicker(LocalizedStringKey(L("Default tool")), selection: $defaultTool) {
+                SettingsPicker(
+                    LocalizedStringKey(L("Default tool")),
+                    subtitle: LocalizedStringKey(L("Move the pointer to measure distances between edges. Drag around an object to find its bounds.")),
+                    selection: $defaultTool
+                ) {
                     ForEach(MeasurementMode.allCases, id: \.rawValue) { Text(L($0.rawValue)).tag($0.rawValue) }
                 }
-                .help(L("Move the pointer to measure distances between edges. Drag around an object to find its bounds."))
                 SettingsPicker(LocalizedStringKey(L("Language")), selection: $language) {
                     Text(L("System Default")).tag("system")
                     Text(L("English")).tag("en"); Text(L("简体中文")).tag("zh-Hans")
                     Text(L("Español")).tag("es"); Text(L("Français")).tag("fr")
                     Text(L("Italiano")).tag("it"); Text(L("日本語")).tag("ja"); Text(L("Русский")).tag("ru")
                 }
-                Toggle(L("Start at login"), isOn: Binding(get: { loginItem.enabled || loginItem.needsApproval }, set: { loginItem.setEnabled($0) }))
-                Toggle(L("Show in menu bar"), isOn: $showMenuBar)
-                Toggle(L("Show all tools in menu bar menu"), isOn: $showAllMenuBarTools)
-                Toggle(L("Always show in dock"), isOn: $showInDock)
+                SettingsToggle(LocalizedStringKey(L("Start at login")), isOn: Binding(get: { loginItem.enabled || loginItem.needsApproval }, set: { loginItem.setEnabled($0) }))
+                SettingsToggle(LocalizedStringKey(L("Show in menu bar")), isOn: $showMenuBar)
+                SettingsToggle(LocalizedStringKey(L("Show all tools in menu bar menu")), isOn: $showAllMenuBarTools)
+                SettingsToggle(LocalizedStringKey(L("Always show in dock")), isOn: $showInDock)
             } header: { Text(L("General")) } footer: {
                 if loginItem.needsApproval {
                     Text(L("Approve Schnaps in System Settings → Login Items."))
@@ -202,22 +205,25 @@ struct SettingsView: View {
                 SettingsPicker(LocalizedStringKey(L("Clipboard format")), selection: $clipboardFormat) {
                     ForEach(ClipboardFormat.allCases, id: \.rawValue) { Text(L($0.title)).tag($0.rawValue) }
                 }
-                Toggle(L("Display units"), isOn: $showUnits)
-                Toggle(L("Display width/height indicators"), isOn: $showIndicators)
-                Toggle(L("Show cursor"), isOn: $showCursor)
-                Toggle(L("Freeze screen"), isOn: $freezeScreen)
-                    .help(L("Keep a still screen while measuring."))
+                SettingsToggle(LocalizedStringKey(L("Display units")), isOn: $showUnits)
+                SettingsToggle(LocalizedStringKey(L("Display width/height indicators")), isOn: $showIndicators)
+                SettingsToggle(LocalizedStringKey(L("Show cursor")), isOn: $showCursor)
+                SettingsToggle(
+                    LocalizedStringKey(L("Freeze screen")),
+                    subtitle: LocalizedStringKey(L("Keep a still screen while measuring.")),
+                    isOn: $freezeScreen
+                )
             }
             Section(L("Aspect ratio")) {
                 SettingsPicker(LocalizedStringKey(L("Aspect ratio")), selection: $aspectStyle) {
                     ForEach(AspectRatioStyle.allCases, id: \.rawValue) { Text(L($0.title)).tag($0.rawValue) }
                 }
-                Toggle(L("Show in Find Dimensions"), isOn: $aspectDistance)
-                Toggle(L("Show in Measure Area"), isOn: $aspectArea)
+                SettingsToggle(LocalizedStringKey(L("Show in Find Dimensions")), isOn: $aspectDistance)
+                SettingsToggle(LocalizedStringKey(L("Show in Measure Area")), isOn: $aspectArea)
             }
             Section(L("Distance tool")) {
-                Toggle(L("Snap to guides"), isOn: $snapGuides)
-                Toggle(L("Snap to selected objects"), isOn: $snapObjects)
+                SettingsToggle(LocalizedStringKey(L("Snap to guides")), isOn: $snapGuides)
+                SettingsToggle(LocalizedStringKey(L("Snap to selected objects")), isOn: $snapObjects)
             }
         }
     }
@@ -233,8 +239,8 @@ struct SettingsView: View {
                 SettingsPicker(LocalizedStringKey(L("File format")), selection: $screenshotFormat) {
                     Text(L("PNG")).tag("png"); Text(L("JPEG")).tag("jpg")
                 }
-                Toggle(L("Scale Retina screenshots to 1x"), isOn: $screenshotScale)
-                Toggle(L("Play sounds"), isOn: $screenshotSound)
+                SettingsToggle(LocalizedStringKey(L("Scale Retina screenshots to 1x")), isOn: $screenshotScale)
+                SettingsToggle(LocalizedStringKey(L("Play sounds")), isOn: $screenshotSound)
                 HStack {
                     SettingsPicker(LocalizedStringKey(L("Copy sound")), selection: $screenshotCopySound) {
                         ForEach(ScreenshotSound.allCases, id: \.rawValue) { sound in
@@ -324,12 +330,12 @@ struct SettingsView: View {
                     Text(L("System Appearance")).tag("system")
                     Text(L("Light")).tag("light"); Text(L("Dark")).tag("dark")
                 }
-                Toggle(L("Animations"), isOn: $animations)
+                SettingsToggle(LocalizedStringKey(L("Animations")), isOn: $animations)
             }
             Section {
                 ColorPicker(L("Overlay color"), selection: colorBinding($overlayColor), supportsOpacity: false)
                 ColorPicker(L("Alternative color"), selection: colorBinding($alternativeColor), supportsOpacity: false)
-                Toggle(L("Auto contrast"), isOn: $autoContrast)
+                SettingsToggle(LocalizedStringKey(L("Auto contrast")), isOn: $autoContrast)
                 ColorPicker(L("Guides color"), selection: colorBinding($guideColor), supportsOpacity: false)
             } header: { Text(L("Measurement colors")) } footer: {
                 VStack(alignment: .leading, spacing: 8) {
@@ -414,22 +420,20 @@ struct SettingsView: View {
     }
 
     private var permissions: some View {
-        Section {
-            LabeledContent(L("Access"), value: L(recordingPermission.granted ? "Allowed" : "Not allowed"))
-        } header: {
-            Text(L("Screen Recording"))
-        } footer: {
-            Button(L(recordingPermission.buttonTitle)) {
-                if recordingPermission.granted || recordingPermission.hasRequested {
-                    recordingPermission.openSettings()
-                } else {
-                    Task { await recordingPermission.request() }
+        Section(L("Screen Recording")) {
+            SettingsRow(
+                LocalizedStringKey(L("Access")),
+                subtitle: LocalizedStringKey(L(recordingPermission.granted ? "Allowed" : "Not allowed"))
+            ) {
+                Button(L(recordingPermission.buttonTitle)) {
+                    if recordingPermission.granted || recordingPermission.hasRequested {
+                        recordingPermission.openSettings()
+                    } else {
+                        Task { await recordingPermission.request() }
+                    }
                 }
+                .disabled(recordingPermission.requesting)
             }
-            .disabled(recordingPermission.requesting)
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
-            .font(.body)
         }
     }
 
@@ -459,9 +463,9 @@ struct SettingsView: View {
                     ForEach(UpdateChannel.allCases, id: \.rawValue) { Text($0.title).tag($0) }
                 }
                 .disabled(!updates.canCheckForUpdates)
-                Toggle("Automatically check for updates", isOn: $updates.automaticallyChecksForUpdates)
+                SettingsToggle("Automatically check for updates", isOn: $updates.automaticallyChecksForUpdates)
                     .disabled(!updates.supportsUpdates)
-                Toggle("Automatically download and install updates", isOn: $updates.automaticallyDownloadsUpdates)
+                SettingsToggle("Automatically download and install updates", isOn: $updates.automaticallyDownloadsUpdates)
                     .disabled(!updates.allowsAutomaticUpdates)
             } header: {
                 Text(L("Updates"))
