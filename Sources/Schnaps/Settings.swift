@@ -79,21 +79,6 @@ final class SettingsNavigation: ObservableObject {
     @Published var pane: SettingsPane? = .general
 }
 
-private struct SettingsSidebarLabelStyle: LabelStyle {
-    @Environment(\.backgroundProminence) private var prominence
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 9) {
-            configuration.icon
-                .foregroundStyle(prominence == .increased ? Color.primary : Color.accentColor)
-                .font(.system(size: 14))
-                .frame(width: 20, height: 20)
-            configuration.title
-        }
-        .padding(.vertical, 3)
-    }
-}
-
 struct SettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var navigation: SettingsNavigation
@@ -145,11 +130,10 @@ struct SettingsView: View {
     @ObservedObject private var recordingPermission = ScreenRecordingPermission.shared
 
     var body: some View {
-        SettingsSplitView(selection: $navigation.pane, sidebarWidth: (min: 166, ideal: 184, max: 240)) {
+        SettingsSplitView(selection: $navigation.pane) {
             ForEach(SettingsPane.allCases) { pane in
                 let title = L(pane == .about ? "About" : pane.rawValue)
                 SettingsSidebarRow(LocalizedStringKey(title), systemImage: pane.symbol, value: pane)
-                    .labelStyle(SettingsSidebarLabelStyle())
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .help(title)

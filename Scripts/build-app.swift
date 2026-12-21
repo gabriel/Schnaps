@@ -92,7 +92,7 @@ if manager.fileExists(atPath:fontDestination.path) { try manager.removeItem(at:f
 try manager.copyItem(at:root.appendingPathComponent("Assets/Fonts/FontAwesome.otf"),to:fontDestination)
 let acknowledgements = resources.appendingPathComponent("Acknowledgements")
 try manager.createDirectory(at: acknowledgements, withIntermediateDirectories: true)
-for checkout in ["Sparkle", "swift-settings-ui"] {
+for checkout in ["Sparkle", "swift-settings-ui", "swift-forms-ui"] {
     let destination = acknowledgements.appendingPathComponent("\(checkout)-LICENSE.txt")
     if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
     try manager.copyItem(at: root.appendingPathComponent(".build/checkouts/\(checkout)/LICENSE"), to: destination)
