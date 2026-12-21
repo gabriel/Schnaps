@@ -1,8 +1,11 @@
-.PHONY: beta release promote plan-beta test dev dev-open check-release-source
+.PHONY: check-release-credentials beta release promote plan-beta test dev dev-open check-release-source
 
-build/tools/schnaps-release: Sources/MeasurementCore/ReleaseChannel.swift Sources/MeasurementCore/ReleaseFeed.swift Scripts/Publish/Preflight.swift Scripts/Publish/main.swift
+build/tools/schnaps-release: Sources/MeasurementCore/ReleaseChannel.swift Sources/MeasurementCore/ReleaseFeed.swift Scripts/Publish/Preflight.swift Scripts/Publish/Signing.swift Scripts/Publish/main.swift
 	@mkdir -p build/tools
-	swiftc -swift-version 6 -parse-as-library Sources/MeasurementCore/ReleaseChannel.swift Sources/MeasurementCore/ReleaseFeed.swift Scripts/Publish/Preflight.swift Scripts/Publish/main.swift -o $@
+	swiftc -swift-version 6 -parse-as-library $^ -o $@
+
+check-release-credentials: build/tools/schnaps-release
+	@build/tools/schnaps-release check-release-credentials
 
 beta: check-release-source build/tools/schnaps-release
 	@build/tools/schnaps-release beta $(ARGS)

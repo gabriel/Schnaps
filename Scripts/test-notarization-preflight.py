@@ -38,7 +38,10 @@ class NotarizationPreflightTests(unittest.TestCase):
         command.write_text('''#!/usr/bin/python3
 import os
 import sys
-assert sys.argv[1:] == ["notarytool", "history", "--keychain-profile", "Test Profile", "--output-format", "json"]
+expected = ["notarytool", "history", "--keychain-profile", "Test Profile"]
+if os.environ.get("EXPECTED_DEDICATED"):
+    expected.extend(["--keychain", "/private/Test Signing.keychain-db"])
+assert sys.argv[1:] == expected + ["--output-format", "json"]
 sys.stdout.write(os.environ.get("NOTARY_STDOUT", ""))
 sys.stdout.flush()
 sys.stderr.write(os.environ.get("NOTARY_STDERR", ""))
@@ -46,9 +49,12 @@ sys.exit(int(os.environ.get("NOTARY_STATUS", "0")))
 ''')
         command.chmod(0o755)
 
-    def preflight(self, diagnostic="", status=1, stdout=""):
+    def preflight(self, diagnostic="", status=1, stdout="", dedicated=False):
         environment = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
                            NOTARY_STDERR=diagnostic, NOTARY_STDOUT=stdout, NOTARY_STATUS=str(status))
+        environment.pop("SCHNAPS_RELEASE_KEYCHAIN", None)
+        if dedicated:
+            environment.update(SCHNAPS_RELEASE_KEYCHAIN="/private/Test Signing.keychain-db", EXPECTED_DEDICATED="1")
         return subprocess.run([str(self.binary)], env=environment, cwd=self.root,
                               capture_output=True, text=True, timeout=15)
 
@@ -56,6 +62,10 @@ sys.exit(int(os.environ.get("NOTARY_STATUS", "0")))
         result = self.preflight(status=0, stdout='{"history": []}')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout + result.stderr, "")
+
+    def test_dedicated_keychain(self):
+        result = self.preflight(status=0, dedicated=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_agreement_failure(self):
         for diagnostic in (

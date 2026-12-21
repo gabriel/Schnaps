@@ -49,8 +49,9 @@ func run(_ executable: String, _ arguments: [String], capture: Capture? = nil, d
     return capture == .standardOutput ? String(decoding: data, as: UTF8.self) : ""
 }
 
+let keychainOptions = ProcessInfo.processInfo.environment["SCHNAPS_RELEASE_KEYCHAIN"].map { ["--keychain", $0] } ?? []
 func signDiskImage(_ dmg: URL, identity: String) throws {
-    let arguments = ["--force", "--sign", identity, "--timestamp", dmg.path]
+    let arguments = ["--force", "--sign", identity, "--timestamp"] + keychainOptions + [dmg.path]
     for retryDelay: TimeInterval? in [2, 5, nil] {
         do {
             try run("/usr/bin/codesign", arguments, capture: .standardError)
@@ -78,6 +79,7 @@ func packageRelease() throws {
     }
     let profile = environment["SCHNAPS_NOTARY_PROFILE"] ?? "Schnaps"
     let version = config["version"]!, account = config["keychainAccount"]!
+    let sparkle = environment["SCHNAPS_SPARKLE_KEY_FILE"].map { ["--ed-key-file", $0] } ?? ["--account", account]
     let output = root.appendingPathComponent("build/releases/\(version)")
     guard !manager.fileExists(atPath: output.appendingPathComponent("appcast.xml").path) else {
         throw PackagingFailure("This version is already packaged. Publish the existing verified files or increment the version before building again.")
@@ -85,7 +87,7 @@ func packageRelease() throws {
     try manager.createDirectory(at: output, withIntermediateDirectories: true)
 
     func notarize(_ file: URL) throws {
-        let response = try run("/usr/bin/xcrun", ["notarytool", "submit", file.path, "--keychain-profile", profile, "--wait", "--output-format", "json"], capture: .standardOutput)
+        let response = try run("/usr/bin/xcrun", ["notarytool", "submit", file.path, "--keychain-profile", profile] + keychainOptions + ["--wait", "--output-format", "json"], capture: .standardOutput)
         let result = try JSONSerialization.jsonObject(with: Data(response.utf8)) as! [String: Any]
         try Data(response.utf8).write(to: output.appendingPathComponent(file.lastPathComponent + ".notary.json"))
         guard result["status"] as? String == "Accepted" else {
@@ -124,13 +126,13 @@ func packageRelease() throws {
     }
     let tools = root.appendingPathComponent(".build/artifacts/sparkle/Sparkle/bin")
     try run(tools.appendingPathComponent("generate_appcast").path,
-            (config["defaultChannel"] == "beta" ? ["--channel", "beta"] : []) + ["--account", account, "--download-url-prefix", "https://github.com/\(config["repository"]!)/releases/download/v\(version)/", "--embed-release-notes", output.path])
+            (config["defaultChannel"] == "beta" ? ["--channel", "beta"] : []) + sparkle + ["--download-url-prefix", "https://github.com/\(config["repository"]!)/releases/download/v\(version)/", "--embed-release-notes", output.path])
     let appcast = output.appendingPathComponent("appcast.xml")
-    try run(tools.appendingPathComponent("sign_update").path, ["--account", account, "--verify", appcast.path])
+    try run(tools.appendingPathComponent("sign_update").path, sparkle + ["--verify", appcast.path])
     let xml = try XMLDocument(contentsOf: appcast)
     let enclosure = try xml.nodes(forXPath: "//enclosure").first as! XMLElement
     let signature = enclosure.attribute(forName: "sparkle:edSignature")!.stringValue!
-    try run(tools.appendingPathComponent("sign_update").path, ["--account", account, "--verify", dmg.path, signature])
+    try run(tools.appendingPathComponent("sign_update").path, sparkle + ["--verify", dmg.path, signature])
     let alias = output.appendingPathComponent("Schnaps.dmg")
     if manager.fileExists(atPath: alias.path) { try manager.removeItem(at: alias) }
     try manager.copyItem(at: dmg, to: alias)

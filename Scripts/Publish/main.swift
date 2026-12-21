@@ -22,8 +22,9 @@ struct Manifest: Codable, Equatable {
     }
     static func publish() throws {
         let args = Array(CommandLine.arguments.dropFirst())
+        let checkOnly = args == ["check-release-credentials"]
         let promote = args.first == "promote"
-        guard let first = args.first, let channel = promote ? .stable : UpdateChannel(rawValue: first) else {
+        guard let first = args.first, let channel = (promote || checkOnly) ? .stable : UpdateChannel(rawValue: first) else {
             throw PublishError(
                 "Use make beta, make release, or make promote. Optional ARGS: --plan, --version X.Y.Z, --resume VERSION.")
         }
@@ -58,11 +59,11 @@ struct Manifest: Codable, Equatable {
         var config = try JSONDecoder().decode(
             [String: String].self, from: Data(contentsOf: root.appendingPathComponent("Config/Release.json")))
         guard let repository = config["repository"], repository == "rel-me/Schnaps",
-            let account = config["keychainAccount"],
+            let account = config["keychainAccount"], let publicKey = config["publicEDKey"],
             let configuredVersion = config["version"], let configuredBuild = Int(config["build"] ?? "")
         else { throw PublishError("Invalid release configuration.") }
         let revision = try runner.run(["git", "rev-parse", "HEAD"], capture: true)
-        if !planOnly {
+        if !planOnly && !checkOnly {
             try runner.run(["sh", "Scripts/check-release-source.sh"])
         }
         let lock = root.appendingPathComponent("build/Publish.lock")
@@ -88,6 +89,39 @@ struct Manifest: Codable, Equatable {
         defer { try? manager.removeItem(at: temporary) }
         let tools = root.appendingPathComponent(".build/artifacts/sparkle/Sparkle/bin")
         if !manager.fileExists(atPath: tools.path) { try runner.run(["swift", "package", "resolve"]) }
+        try ReleaseSigning.configure(&runner, planOnly: planOnly)
+        let signer = tools.appendingPathComponent("sign_update").path
+        let sparkle = runner.environment["SCHNAPS_SPARKLE_KEY_FILE"].map { ["--ed-key-file", $0] } ?? ["--account", account]
+        func selectIdentity() throws {
+            if runner.environment["SCHNAPS_SIGN_IDENTITY"] != nil { return }
+            let paths = runner.environment["SCHNAPS_RELEASE_KEYCHAIN"].map { [$0] } ?? []
+            let identities = try runner.run(["security", "find-identity", "-v", "-p", "codesigning"] + paths, capture: true)
+                .split(separator: "\n").compactMap { line -> String? in
+                    let quoted = line.split(separator: "\"")
+                    return quoted.count > 1 && quoted[1].hasPrefix("Developer ID Application:")
+                        ? String(quoted[1]) : nil
+                }
+            guard identities.count == 1 else {
+                throw PublishError("Set SCHNAPS_SIGN_IDENTITY to the intended Developer ID Application identity.")
+            }
+            runner.environment["SCHNAPS_SIGN_IDENTITY"] = identities[0]
+        }
+        if checkOnly || runner.environment["SCHNAPS_SPARKLE_KEY_FILE"] != nil {
+            try ReleaseSigning.verifySparkle(runner: runner, signer: signer, options: sparkle, publicKey: publicKey)
+        }
+        if checkOnly {
+            try selectIdentity()
+            guard let identity = runner.environment["SCHNAPS_SIGN_IDENTITY"], identity.hasPrefix("Developer ID Application:") else {
+                throw PublishError("Expected a Developer ID Application identity.")
+            }
+            let probe = temporary.appendingPathComponent("signing-probe")
+            try manager.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: probe)
+            try runner.run(["codesign", "--force", "--sign", identity, "--timestamp=none"] + runner.keychainOptions + [probe.path])
+            try runner.run(["codesign", "--verify", "--strict", probe.path])
+            try NotarizationPreflight.validate(runner: runner, profile: runner.environment["SCHNAPS_NOTARY_PROFILE"] ?? "Schnaps")
+            print("Verified Sparkle, Developer ID signing and Apple notarization credentials.")
+            return
+        }
         func releases() throws -> [GitHubRelease] {
             let json = try runner.run(
                 [
@@ -104,9 +138,7 @@ struct Manifest: Codable, Equatable {
                 directory.path,
             ])
             let path = directory.appendingPathComponent("appcast.xml")
-            try runner.run([
-                tools.appendingPathComponent("sign_update").path, "--account", account, "--verify", path.path,
-            ])
+            try runner.run([signer] + sparkle + ["--verify", path.path])
             let data = try Data(contentsOf: path)
             _ = try ReleaseFeed.entries(data)
             return data
@@ -210,18 +242,7 @@ struct Manifest: Codable, Equatable {
         let configURL = output.appendingPathComponent("Release.json")
         try encoder.encode(config).write(to: configURL)
         runner.environment["SCHNAPS_RELEASE_CONFIG"] = configURL.path
-        if runner.environment["SCHNAPS_SIGN_IDENTITY"] == nil {
-            let identities = try runner.run(["security", "find-identity", "-v", "-p", "codesigning"], capture: true)
-                .split(separator: "\n").compactMap { line -> String? in
-                    let quoted = line.split(separator: "\"")
-                    return quoted.count > 1 && quoted[1].hasPrefix("Developer ID Application:")
-                        ? String(quoted[1]) : nil
-                }
-            guard identities.count == 1 else {
-                throw PublishError("Set SCHNAPS_SIGN_IDENTITY to the intended Developer ID Application identity.")
-            }
-            runner.environment["SCHNAPS_SIGN_IDENTITY"] = identities[0]
-        }
+        try selectIdentity()
         if !reusePackage {
             let profile = runner.environment["SCHNAPS_NOTARY_PROFILE"] ?? "Schnaps"
             try NotarizationPreflight.validate(runner: runner, profile: profile)
@@ -232,16 +253,11 @@ struct Manifest: Codable, Equatable {
         try Runner(root: output, environment: runner.environment).run(["shasum", "-a", "256", "--check", "SHA256SUMS"])
         try runner.run(["codesign", "--verify", "--strict", dmg.path])
         try runner.run(["xcrun", "stapler", "validate", dmg.path])
-        try runner.run([
-            tools.appendingPathComponent("sign_update").path, "--account", account, "--verify", appcast.path,
-        ])
+        try runner.run([signer] + sparkle + ["--verify", appcast.path])
         let entry = try ReleaseFeed.entries(Data(contentsOf: appcast)).first
         guard let entry, entry.version == manifest.version, entry.build == manifest.build, entry.channel == channel
         else { throw PublishError("Packaged appcast does not match the release plan.") }
-        try runner.run([
-            tools.appendingPathComponent("sign_update").path, "--account", account, "--verify", dmg.path,
-            entry.signature,
-        ])
+        try runner.run([signer] + sparkle + ["--verify", dmg.path, entry.signature])
         let notes = output.appendingPathComponent("release-notes.md")
         let authored = root.appendingPathComponent("releases/\(manifest.version).md")
         let noteText =
@@ -295,10 +311,8 @@ struct Manifest: Codable, Equatable {
         }
         let combined = temporary.appendingPathComponent("appcast.xml")
         try ReleaseFeed.merge(feeds + [Data(contentsOf: appcast)]).write(to: combined)
-        try runner.run([tools.appendingPathComponent("sign_update").path, "--account", account, combined.path])
-        try runner.run([
-            tools.appendingPathComponent("sign_update").path, "--account", account, "--verify", combined.path,
-        ])
+        try runner.run([signer] + sparkle + [combined.path])
+        try runner.run([signer] + sparkle + ["--verify", combined.path])
         if fresh.contains(where: { $0.tagName == "updates" }) {
             try runner.run(["gh", "release", "upload", "updates", "--repo", repository, "--clobber", combined.path])
         } else {
