@@ -348,6 +348,9 @@ final class MeasurementView: NSView {
             }
         }
         if let rect = selection, rect.width < 1 / scale || rect.height < 1 / scale { selection = nil }
+        if dragging, selection != nil {
+            (window as? OverlayWindow)?.focusSelection()
+        }
         dragging = false
         window?.invalidateCursorRects(for: self)
         needsDisplay = true

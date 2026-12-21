@@ -248,8 +248,12 @@ struct OverlayStartupTests {
         #expect(view.labelControls().contains { $0.target == .live })
     }
 
-    @Test(arguments: [false, true])
-    func frozenFindDimensionsAcceptsFirstGestureBeforeCapture(drag: Bool) async throws {
+    enum FirstGesture { case click, leftDrag, rightDrag }
+
+    @Test(arguments: [FirstGesture.click, .leftDrag, .rightDrag])
+    func frozenFindDimensionsAcceptsFirstGestureBeforeCapture(gesture: FirstGesture) async throws {
+        let drag = gesture != .click
+        let right = gesture == .rightDrag
         _ = NSApplication.shared
         let defaults = UserDefaults.standard
         let previousFreeze = defaults.object(forKey: PreferenceKey.freezeScreen)
@@ -280,15 +284,26 @@ struct OverlayStartupTests {
 
         #expect(!window.canBecomeKey)
         #expect(view.captureSnapshot == nil)
-        let down = try mouse(.leftMouseDown, at: start)
+        let down = try mouse(right ? .rightMouseDown : .leftMouseDown, at: start)
         #expect(view.acceptsFirstMouse(for: down))
         window.sendEvent(down)
-        if drag { window.sendEvent(try mouse(.leftMouseDragged, at: end)) }
-        window.sendEvent(try mouse(.leftMouseUp, at: drag ? end : start))
+        if drag { window.sendEvent(try mouse(right ? .rightMouseDragged : .leftMouseDragged, at: end)) }
+        window.sendEvent(try mouse(right ? .rightMouseUp : .leftMouseUp, at: drag ? end : start))
 
         let expected = CGRect(x: 100, y: 100, width: 40, height: 30)
         #expect(view.selection == (drag ? expected : nil))
         #expect(view.heldDimensions == nil)
+        if drag {
+            // A quick copy must reach the selection even before the first frame arrives.
+            var copied: CGRect?
+            view.onCapture = { region, copy, _ in if copy { copied = region } }
+            #expect(window.isKeyWindow)
+            #expect(window.firstResponder === view)
+            window.sendEvent(try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: "c", charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8)))
+            #expect(copied == expected)
+        }
         _ = await captures.next()
         #expect(view.captureSnapshot != nil)
         if drag {
