@@ -513,6 +513,92 @@ func pinnedDistanceLabelsMoveAndCloseOnlyTheirSpans(paired: Bool) throws {
   }
 }
 
+@Test(arguments: [
+  CGSize(width: 6, height: 100), CGSize(width: 100, height: 6), CGSize(width: 0.5, height: 0.5)
+]) @MainActor
+func resizingThinAreasKeepsTheOppositeCornerFixed(size: CGSize) throws {
+  let view = MeasurementView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), scale: 2,
+    snapshot: nil, mode: .area)
+  let origin = CGPoint(x: 100, y: 100)
+  let corner = CGPoint(x: origin.x + size.width, y: origin.y + size.height)
+  let end = CGPoint(x: 250, y: 240)
+  view.pinned = [CGRect(origin: origin, size: size)]
+  let label = try #require(view.labelControls().first?.label)
+  let center = CGPoint(x: label.midX, y: label.midY)
+  view.mouseDown(with: try mouse(.leftMouseDown, at: center, in: view))
+  view.mouseUp(with: try mouse(.leftMouseUp, at: center, in: view))
+  view.mouseDown(with: try mouse(.leftMouseDown, at: corner, in: view))
+  view.mouseDragged(with: try mouse(.leftMouseDragged, at: end, in: view))
+  view.mouseUp(with: try mouse(.leftMouseUp, at: end, in: view))
+  #expect(view.selection == CGRect(origin: origin, size: CGSize(width: 150, height: 140)))
+
+  // Grabbing the handle off-center must not change the untouched axis.
+  let grab = CGPoint(x: end.x - 3, y: end.y - 3)
+  let drop = CGPoint(x: grab.x + 20, y: grab.y)
+  #expect(view.interactionCursor(at: grab) === NSCursor.crosshair)
+  #expect(view.interactionCursor(at: CGPoint(x: end.x + 4, y: 150)) == nil)
+  view.mouseDown(with: try mouse(.leftMouseDown, at: grab, in: view))
+  view.mouseDragged(with: try mouse(.leftMouseDragged, at: drop, in: view))
+  view.mouseUp(with: try mouse(.leftMouseUp, at: drop, in: view))
+  #expect(view.selection == CGRect(x: 100, y: 100, width: 170, height: 140))
+}
+
+@Test(arguments: [UInt16(51), 49, 6]) @MainActor
+func changingSelectionDuringAreaDragEndsTheGesture(keyCode: UInt16) throws {
+  let view = MeasurementView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), scale: 1,
+    snapshot: nil, mode: .area)
+  let saved = CGRect(x: 500, y: 300, width: 50, height: 50)
+  let undo = keyCode == 6, pin = keyCode == 49
+  if undo { view.pinned = [saved] }
+  let start = CGPoint(x: 100, y: 100)
+  let end = CGPoint(x: 300, y: 300)
+  view.mouseDown(with: try mouse(.leftMouseDown, at: start, in: view))
+  view.mouseDragged(with: try mouse(.leftMouseDragged, at: CGPoint(x: 200, y: 200), in: view))
+  let character = undo ? "z" : pin ? " " : "\u{7f}"
+  view.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: undo ? .command : [],
+    timestamp: 0, windowNumber: 0, context: nil, characters: character, charactersIgnoringModifiers: character,
+    isARepeat: false, keyCode: keyCode)))
+  view.mouseDragged(with: try mouse(.leftMouseDragged, at: end, in: view))
+  view.mouseUp(with: try mouse(.leftMouseUp, at: end, in: view))
+  #expect(view.selection == (undo ? saved : nil))
+  #expect(view.pinned == (pin ? [CGRect(x: 100, y: 100, width: 100, height: 100)] : []))
+}
+
+@Test @MainActor func deletingAPinnedDistanceDuringDragIgnoresFurtherMovement() throws {
+  let view = MeasurementView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), scale: 1,
+    snapshot: nil, mode: .findDimensions)
+  view.pinnedDistances = [DimensionSpan(start: CGPoint(x: 100, y: 150), end: CGPoint(x: 300, y: 150))]
+  let start = CGPoint(x: 120, y: 150)
+  let end = CGPoint(x: 160, y: 190)
+  view.mouseDown(with: try mouse(.leftMouseDown, at: start, in: view))
+  view.mouseDragged(with: try mouse(.leftMouseDragged, at: CGPoint(x: 140, y: 170), in: view))
+  #expect(view.pinnedDistances.first?.start == CGPoint(x: 120, y: 170))
+  view.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+    timestamp: 0, windowNumber: 0, context: nil, characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}",
+    isARepeat: false, keyCode: 51)))
+  view.mouseDragged(with: try mouse(.leftMouseDragged, at: end, in: view))
+  view.mouseUp(with: try mouse(.leftMouseUp, at: end, in: view))
+  #expect(view.pinnedDistances.isEmpty)
+}
+
+extension OverlayStartupTests {
+  @Test func emptyDragsCannotRestoreAZeroSizeAreaAfterSnapping() async throws {
+    let previous = UserDefaults.standard.object(forKey: PreferenceKey.snapDrawnAreas)
+    MeasurementPreferences.snapDrawnAreas = true
+    defer { UserDefaults.standard.set(previous, forKey: PreferenceKey.snapDrawnAreas) }
+    let view = MeasurementView(frame: CGRect(x: 0, y: 0, width: 200, height: 200), scale: 1,
+      snapshot: try testSnapshot(), mode: .findDimensions)
+    let start = CGPoint(x: 10, y: 20)
+    let end = CGPoint(x: 180, y: 20)
+    view.mouseDown(with: try mouse(.leftMouseDown, at: start, in: view))
+    view.mouseDragged(with: try mouse(.leftMouseDragged, at: end, in: view))
+    view.mouseUp(with: try mouse(.leftMouseUp, at: end, in: view))
+    #expect(!view.areaDetection.isPending)
+    _ = await view.areaDetection.completionForCurrent().value
+    #expect(view.selection == nil)
+  }
+}
+
 @Test @MainActor func grabbedMeasurementKeepsOtherSelectionsAndResizeHandlesWork() throws {
   let view = MeasurementView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), scale: 1,
     snapshot: nil, mode: .area)
