@@ -5,3 +5,11 @@
 ## Delegated prompt
 
 Monitor the PR for fix/measurement-workflows in gabriel/Schnaps from /Users/local/projects/Schnaps. Watch GitHub checks through completion and verify the latest head. Diagnose and fix any failures caused by this change, test, commit and push fixes, then monitor again until green. Leave the PR open and report the verified SHA and results or a concrete blocker. The delegated prompt is already logged.
+
+## Follow-up request
+
+> Use all of the tools and try to find more bugs. Maybe across restarts etc
+
+## Delegated follow-up
+
+Monitor PR #139 again after the follow-up design tool, restart, preview and text fixes. Verify both macOS checks on the latest head, diagnose and fix failures caused by this change, run relevant tests and commit and push any fixes, then monitor again until green. Leave the PR open and report the verified SHA and results or a concrete blocker. This prompt is already logged.

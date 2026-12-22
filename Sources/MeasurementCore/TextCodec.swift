@@ -79,7 +79,11 @@ public enum TextCodec {
       var index = hex.startIndex
       while index < hex.endIndex {
         let next = hex.index(index, offsetBy: 2)
-        data.append(UInt8(hex[index..<next], radix: 16)!)
+        // isHexDigit also accepts full-width characters that UInt8 cannot parse.
+        guard let byte = UInt8(hex[index..<next], radix: 16) else {
+          throw TextCodecError.invalid("Enter pairs of hexadecimal UTF-8 bytes.")
+        }
+        data.append(byte)
         index = next
       }
       guard let decoded = String(data: data, encoding: .utf8) else {
@@ -88,7 +92,7 @@ public enum TextCodec {
       return decoded
     case .html:
       let regex = try NSRegularExpression(
-        pattern: "&(#x[0-9a-fA-F]+|#[0-9]+|[A-Za-z][A-Za-z0-9]+);")
+        pattern: "&(#[xX][0-9a-fA-F]+|#[0-9]+|[A-Za-z][A-Za-z0-9]+);")
       let source = text as NSString
       var result = text
       for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length))

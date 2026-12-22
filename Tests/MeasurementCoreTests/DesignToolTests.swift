@@ -42,6 +42,9 @@ import Testing
     try TextCodec.decode("&CounterClockwiseContourIntegral; &Afr; &NotEqualTilde;", from: .html)
       == "∳ 𝔄 ≂̸")
   #expect(try TextCodec.decode("&lt;script&gt;&amp;", from: .html) == "<script>&")
+  #expect(try TextCodec.decode("&#X1F41D;", from: .html) == "🐝")
+  #expect(throws: TextCodecError.self) { try TextCodec.decode("４１", from: .bytes) }
+  #expect(throws: TextCodecError.self) { try TextCodec.decode("<41ＦＦ>", from: .nsData) }
   #expect(throws: TextCodecError.self) { try TextCodec.decode("%GG", from: .url) }
   #expect(throws: TextCodecError.self) { try TextCodec.decode("FF", from: .bytes) }
   #expect(throws: TextCodecError.self) { try TextCodec.decode("0", from: .bytes) }

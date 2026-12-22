@@ -10,7 +10,14 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
   static let windowIdentifier = NSUserInterfaceItemIdentifier("SchnapsBrowserPreview")
   let webView: WKWebView
   @Published var address = ""
-  @Published var width = 960.0
+  static let breakpoints = [320.0, 375, 393, 768, 960, 1024, 1280, 1440]
+  @Published private var viewportWidth = 960.0
+  var width: Double {
+    get { viewportWidth }
+    set { viewportWidth = newValue.isFinite ? min(3840, max(240, newValue)) : 960 }
+  }
+  @Published private(set) var pageLoaded = false
+  var canExport: Bool { pageLoaded && !busy }
   @Published var grid = false
   @Published var columns = 12
   @Published var busy = false
@@ -43,7 +50,8 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
   func load() {
     let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let url = URL(string: text.contains("://") ? text : "https://" + text),
-      ["https", "http"].contains(url.scheme), url.host != nil, url.user == nil, url.password == nil
+      ["https", "http"].contains(url.scheme?.lowercased()), url.host?.isEmpty == false,
+      url.user == nil, url.password == nil
     else {
       error = "Enter an http or https website address."
       return
@@ -52,8 +60,13 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
     busy = true
     webView.load(URLRequest(url: url))
   }
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    busy = true
+    pageLoaded = false
+  }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     busy = false
+    pageLoaded = webView.url != nil
     address = webView.url?.absoluteString ?? address
   }
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -68,7 +81,7 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
     self.error = error.localizedDescription
   }
   func export(png: Bool) {
-    guard webView.url != nil, !busy else { return }
+    guard canExport else { return }
     busy = true
     Task {
       defer { busy = false }
@@ -219,20 +232,23 @@ private struct BrowserPreviewView: View {
       HStack {
         TextField("Viewport width", value: $model.width, format: .number).frame(width: 150)
         Picker("Breakpoint", selection: $model.width) {
-          ForEach([320.0, 375, 393, 768, 960, 1024, 1280, 1440], id: \.self) {
+          if !BrowserPreview.breakpoints.contains(model.width) {
+            Text("Custom").tag(model.width)
+          }
+          ForEach(BrowserPreview.breakpoints, id: \.self) {
             Text("\(Int($0)) pt").tag($0)
           }
         }.frame(width: 180)
         Toggle("Grid", isOn: $model.grid)
         Spacer()
-        Button("Full-page PNG") { model.export(png: true) }.disabled(model.busy)
-        Button("Full-page PDF") { model.export(png: false) }.disabled(model.busy)
+        Button("Full-page PNG") { model.export(png: true) }.disabled(!model.canExport)
+        Button("Full-page PDF") { model.export(png: false) }.disabled(!model.canExport)
       }.padding([.horizontal, .bottom], 10)
       Divider()
       GeometryReader { geometry in
         ScrollView(.horizontal) {
           BrowserContent(webView: model.webView).frame(
-            width: max(240, min(3840, model.width.isFinite ? model.width : 960)),
+            width: model.width,
             height: geometry.size.height
           )
           .overlay {

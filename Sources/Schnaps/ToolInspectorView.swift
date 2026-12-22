@@ -62,7 +62,7 @@ struct ToolInspectorView: View {
 
   @ViewBuilder private var toolControls: some View {
     Section {
-      SettingsPicker("Tool", selection: $tools.tool) {
+      SettingsPicker("Tool", selection: Binding(get: { tools.tool }, set: tools.selectTool)) {
         ForEach(DesignTool.allCases) { Label($0.rawValue, systemImage: $0.symbol).tag($0) }
       }
       if tools.tool != .loupe && tools.tool != .crosshair {
@@ -125,7 +125,7 @@ struct ToolInspectorView: View {
         ContentUnavailableView("No markers", systemImage: "ruler",
           description: Text("Add a marker to adjust its position, size, and style."))
       } else {
-        SettingsPicker("Selected marker", selection: $tools.selectedID) {
+        SettingsPicker("Selected marker", selection: Binding(get: { tools.selectedID }, set: tools.selectMarker)) {
           Text("None").tag(UUID?.none)
           ForEach(Array(tools.markers.enumerated()), id: \.element.id) { index, marker in
             Text("\(index + 1). \(marker.tool.rawValue)").tag(Optional(marker.id))
@@ -158,7 +158,7 @@ struct ToolInspectorView: View {
         }
         field("X (pt)", \.x)
         field("Y (pt)", \.y)
-        toggle("Show marker", \.isVisible)
+        Toggle("Show marker", isOn: $tools.selectedMarkerIsShown)
         toggle("Lock position", \.locked)
         Toggle("Move matching markers together", isOn: $tools.linked)
       }
@@ -187,13 +187,7 @@ struct ToolInspectorView: View {
           field("Height (pt)", \.height)
           field("Aspect ratio (0 = free)", \.aspectRatio)
           HStack {
-            Button("Portrait / Landscape") {
-              tools.update { m in
-                let width = m.width
-                m.width = m.height
-                m.height = width
-              }
-            }
+            Button("Portrait / Landscape", action: tools.swapOrientation)
             Button("Center on Display") {
               if let screen = NSScreen.screens.first(where: {
                 DesignTools.displayID($0) == marker.display

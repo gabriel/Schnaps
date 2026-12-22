@@ -6,6 +6,23 @@ import Testing
 struct ImagePreviewTests {
   private enum CaptureError: Error { case failed }
 
+  @Test func changingOrClearingWindowNeverDisplaysThePreviousSource() async {
+    let image = NSImage(size: CGSize(width: 40, height: 40))
+    let model = ImagePreview(captureWindow: { _ in image })
+    defer { model.setLive(false) }
+    model.windowID = 1
+    model.previewWindow()
+    await model.readWindow()
+    #expect(model.image === image)
+    model.windowID = 2
+    #expect(model.image == nil)
+    #expect(model.live)
+    await model.readWindow()
+    model.windowID = nil
+    #expect(model.image == nil)
+    #expect(!model.live)
+  }
+
   @Test(arguments: [false, true])
   func switchingToClipboardIgnoresOldWindowResult(fails: Bool) async throws {
     let pasteboard = NSPasteboard.withUniqueName()

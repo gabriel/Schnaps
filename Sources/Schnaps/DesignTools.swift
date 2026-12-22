@@ -173,7 +173,7 @@ final class DesignTools: ObservableObject {
     switch last {
     case .marker(let id):
       if let index = markers.firstIndex(where: { $0.id == id }) { markers[index].isVisible = false }
-      if selectedID == id { selectedID = markers.last(where: \.isVisible)?.id }
+      if selectedID == id { selectMarker(markers.last(where: \.isVisible)?.id) }
       if !markers.contains(where: \.isVisible) { visible = false }
     case .loupe: loupe = false
     case .crosshair: crosshair = false
@@ -218,6 +218,39 @@ final class DesignTools: ObservableObject {
     if result != markers { markers = result }
   }
   var selected: DesignMarker? { markers.first { $0.id == selectedID } }
+  func selectMarker(_ id: UUID?) {
+    selectedID = id
+    if let selected { tool = selected.tool }
+  }
+  func selectTool(_ kind: DesignTool) {
+    tool = kind
+    guard kind != .loupe, kind != .crosshair, selected?.tool != kind else { return }
+    selectedID = markers.last { $0.tool == kind && $0.isVisible }?.id
+      ?? markers.last { $0.tool == kind }?.id
+  }
+  var selectedMarkerIsShown: Bool {
+    get { visible && selected?.isVisible == true }
+    set {
+      guard let index = markers.firstIndex(where: { $0.id == selectedID }) else { return }
+      markers[index].isVisible = newValue
+      if newValue {
+        visible = true
+        recordPresentation(.marker(markers[index].id))
+      } else if !hasVisibleMarkers {
+        visible = false
+        if !isActive { editing = false }
+      }
+    }
+  }
+  func swapOrientation() {
+    guard let index = markers.firstIndex(where: { $0.id == selectedID }) else { return }
+    var marker = markers[index]
+    // Updating the width through update(_:) would also recompute the locked height.
+    (marker.width, marker.height) = (marker.height, marker.width)
+    if marker.aspectRatio > 0 { marker.aspectRatio = 1 / marker.aspectRatio }
+    marker.validate()
+    markers[index] = marker
+  }
   func update(_ change: (inout DesignMarker) -> Void) {
     guard let index = markers.firstIndex(where: { $0.id == selectedID }) else { return }
     let old = markers[index]
@@ -318,7 +351,7 @@ final class DesignTools: ObservableObject {
   }
   private func finishRemoval() {
     if !markers.contains(where: { $0.id == selectedID }) {
-      selectedID = markers.last(where: \.isVisible)?.id ?? markers.last?.id
+      selectMarker(markers.last(where: \.isVisible)?.id ?? markers.last?.id)
     }
     if !markers.contains(where: \.isVisible) { visible = false }
     if !isActive { editing = false }
@@ -411,7 +444,7 @@ final class DesignTools: ObservableObject {
         item.attachedWindow = nil
         return item
       }
-      selectedID = markers.first?.id
+      selectMarker(markers.first?.id)
       visible = true
     } catch { self.error = error.localizedDescription }
   }

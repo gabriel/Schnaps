@@ -737,3 +737,55 @@ func frozenFloatingToolsOnlyInterceptTheirOwningDisplay(tool: DesignTool) throws
   state.zoom = 16
   #expect(canvas.floatingText(.loupe).contains("16.0×"))
 }
+
+@Test @MainActor func keyboardEditsRespectMarkerVisibilityLocksAndPendingDrags() throws {
+  let screen = try #require(NSScreen.main)
+  let name = "Schnaps.MarkerKeyboard.Tests." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let state = DesignTools(defaults: defaults)
+  let canvas = DesignCanvas(frame: CGRect(x: 0, y: 0, width: 800, height: 600), screen: screen, state: state)
+  let panel = NSPanel(contentRect: canvas.bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+  panel.isReleasedWhenClosed = false
+  panel.contentView = canvas
+  defer { panel.close() }
+  func key(_ keyCode: UInt16, _ text: String, flags: NSEvent.ModifierFlags = []) throws {
+    canvas.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+      modifierFlags: flags, timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+      characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: keyCode)))
+  }
+  let display = DesignTools.displayID(screen)
+  var hidden = DesignMarker(tool: .frames, display: display)
+  hidden.isVisible = false
+  var locked = DesignMarker(tool: .ruler, display: display)
+  locked.locked = true
+  let ruler = DesignMarker(tool: .ruler, display: display)
+  let original = [hidden, locked, ruler]
+  state.markers = original
+  state.visible = true
+  state.editing = true
+  state.selectMarker(locked.id)
+  try key(124, "\u{f703}", flags: .option)
+  try key(51, "\u{7f}")
+  try key(3, "f")
+  #expect(state.selectedID == locked.id)
+  state.selectMarker(hidden.id)
+  try key(51, "\u{7f}")
+  #expect(state.markers == original)
+
+  // Both rulers exist, so Option-drag must leave the original alone.
+  let start = CGPoint(x: 240, y: 100)
+  let end = CGPoint(x: 270, y: 130)
+  canvas.mouseDown(with: try mouse(.leftMouseDown, at: start, in: canvas, modifiers: .option))
+  canvas.mouseDragged(with: try mouse(.leftMouseDragged, at: end, in: canvas, modifiers: .option))
+  canvas.mouseUp(with: try mouse(.leftMouseUp, at: end, in: canvas))
+  #expect(state.markers == original)
+
+  canvas.mouseDown(with: try mouse(.leftMouseDown, at: start, in: canvas))
+  #expect(canvas.isDragging)
+  try key(51, "\u{7f}")
+  canvas.mouseDragged(with: try mouse(.leftMouseDragged, at: end, in: canvas))
+  canvas.mouseUp(with: try mouse(.leftMouseUp, at: end, in: canvas))
+  #expect(state.markers == [hidden, locked])
+  #expect(DesignTools(defaults: defaults).markers == [hidden, locked])
+}

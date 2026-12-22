@@ -12,7 +12,12 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
     didSet { if source != oldValue { setLive(live) } }
   }
   @Published var windowID: UInt32? {
-    didSet { if windowID != oldValue, source == .window { setLive(live) } }
+    didSet {
+      guard windowID != oldValue, source == .window else { return }
+      image = nil
+      error = nil
+      setLive(live && windowID != nil)
+    }
   }
   @Published var displayID: UInt32 = 0
   @Published private(set) var live = false
@@ -92,6 +97,8 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
     if image == nil { error = "The clipboard does not contain an image." } else { error = nil }
   }
   func previewWindow() {
+    guard windowID != nil else { return }
+    if source != .window { image = nil; error = nil }
     source = .window
     setLive(true)
   }
@@ -180,6 +187,7 @@ private struct ImagePreviewView: View {
         Button("Open File…", action: model.chooseFile)
         Button("Paste Image", action: model.paste)
         Toggle("Live", isOn: Binding(get: { model.live }, set: { model.setLive($0) }))
+          .disabled(model.source == .window && model.windowID == nil)
         Spacer()
         Picker("Display", selection: $model.displayID) {
           ForEach(NSScreen.screens, id: \.self) {

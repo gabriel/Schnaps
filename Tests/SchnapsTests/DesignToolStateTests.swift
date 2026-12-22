@@ -125,3 +125,70 @@ import Testing
   #expect(!tools.dismissLastTool())
   #expect(DesignTools(defaults: defaults).markers.isEmpty)
 }
+
+@Test @MainActor func inspectorRestoresDismissedMarkersAndFollowsSelectionAfterRestart() throws {
+  let name = "Schnaps.MarkerRestore.Tests." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let tools = DesignTools(defaults: defaults)
+  let screen = try #require(NSScreen.main)
+  tools.add(.ruler, screen: screen)
+  tools.add(.frames, screen: screen)
+  let frame = try #require(tools.selected)
+  #expect(tools.dismissLastTool())
+  #expect(tools.dismissLastTool())
+  #expect(!tools.visible)
+
+  let reopened = DesignTools(defaults: defaults)
+  reopened.selectMarker(frame.id)
+  #expect(reopened.tool == .frames)
+  #expect(!reopened.selectedMarkerIsShown)
+  reopened.selectedMarkerIsShown = true
+  #expect(reopened.hasVisibleMarkers)
+  #expect(reopened.markers.filter(\.isVisible) == [frame])
+  reopened.selectTool(.ruler)
+  #expect(reopened.selected?.tool == .ruler)
+  reopened.selectedMarkerIsShown = true
+  #expect(reopened.dismissLastTool())
+  #expect(reopened.markers.filter(\.isVisible) == [frame])
+  reopened.selectTool(.screens)
+  #expect(reopened.selected == nil)
+
+  let again = DesignTools(defaults: defaults)
+  again.selectMarker(frame.id)
+  #expect(!again.selectedMarkerIsShown)
+  again.selectedMarkerIsShown = true
+  #expect(again.hasVisibleMarkers)
+  #expect(again.selected == frame)
+}
+
+@Test(arguments: [0.0, 2.0]) @MainActor
+func orientationSwapsBothDimensionsAndKeepsTheLockAcrossRestarts(ratio: Double) throws {
+  let name = "Schnaps.Orientation.Tests." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let tools = DesignTools(defaults: defaults)
+  let screen = try #require(NSScreen.main)
+  tools.add(.frames, screen: screen)
+  tools.update { $0.width = 400; $0.height = 200; $0.aspectRatio = ratio }
+  let original = try #require(tools.selected)
+  tools.swapOrientation()
+  #expect(tools.selected?.rect.size == CGSize(width: 200, height: 400))
+  #expect(tools.selected?.aspectRatio == (ratio == 0 ? 0 : 0.5))
+  let reopened = DesignTools(defaults: defaults)
+  reopened.selectMarker(original.id)
+  reopened.swapOrientation()
+  #expect(reopened.selected == original)
+}
+
+@Test @MainActor func responsivePreviewBoundsCustomWidthsAndRejectsEmptyPages() {
+  let preview = BrowserPreview()
+  #expect(!preview.canExport)
+  preview.address = "   "
+  preview.load()
+  #expect(preview.error != nil && !preview.busy)
+  for (input, expected) in [(100.0, 240.0), (601, 601), (5000, 3840), (.nan, 960)] {
+    preview.width = input
+    #expect(preview.width == expected)
+  }
+}

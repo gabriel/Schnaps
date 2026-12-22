@@ -632,9 +632,11 @@ final class DesignCanvas: NSView {
     window?.makeKey()
     window?.makeFirstResponder(self)
     state.beginDragging()
-    state.selectedID = selected.id
-    state.tool = selected.tool
-    if event.modifierFlags.contains(.option) { state.duplicate() }
+    state.selectMarker(selected.id)
+    if event.modifierFlags.contains(.option) {
+      state.duplicate()
+      guard state.selectedID != selected.id else { state.endDragging(); return }
+    }
     guard let saved = state.selected else { state.endDragging(); return }
     let marker = saved.display == displayID ? saved : displayedMarkers.first { $0.id == saved.id } ?? saved
     original = marker
@@ -768,7 +770,10 @@ final class DesignCanvas: NSView {
   }
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 53 {
-      if !event.isARepeat { state.dismiss?() }
+      if !event.isARepeat {
+        cancelDragging()
+        state.dismiss?()
+      }
       return
     }
     if event.charactersIgnoringModifiers?.lowercased() == "w",
@@ -791,6 +796,7 @@ final class DesignCanvas: NSView {
     let step = event.modifierFlags.contains(.shift) ? 10.0 : 1.0
     switch event.keyCode {
     case 123, 124, 125, 126:
+      guard state.selectedMarkerIsShown, state.selected?.locked == false else { return }
       if event.modifierFlags.contains(.option), state.selected?.tool == .ruler {
         let rotation =
           event.modifierFlags.contains(.control)
@@ -800,13 +806,15 @@ final class DesignCanvas: NSView {
         }
       } else {
         state.update { m in
-          if !m.locked {
-            m.x += event.keyCode == 123 ? -step : event.keyCode == 124 ? step : 0
-            m.y += event.keyCode == 126 ? -step : event.keyCode == 125 ? step : 0
-          }
+          m.x += event.keyCode == 123 ? -step : event.keyCode == 124 ? step : 0
+          m.y += event.keyCode == 126 ? -step : event.keyCode == 125 ? step : 0
         }
       }
-    case 51, 117: state.remove()
+    case 51, 117:
+      guard state.selectedMarkerIsShown, state.selected?.locked == false else { return }
+      cancelDragging()
+      state.remove()
+      inputChanged?()
     default:
       switch event.charactersIgnoringModifiers?.lowercased() {
       case " ":
@@ -824,15 +832,15 @@ final class DesignCanvas: NSView {
       case "p": state.capture?(false)
       case "h", "v", "f":
         let key = event.charactersIgnoringModifiers!.lowercased()
+        guard state.visible else { return }
         let list = state.markers.filter {
-          $0.display == displayID
+          $0.display == displayID && $0.isVisible && !$0.locked
             && (key == "f" ? $0.tool == .frames : $0.tool == .guides && $0.vertical == (key == "v"))
         }
         if !list.isEmpty {
           let next =
             (list.firstIndex(where: { $0.id == state.selectedID }).map { $0 + 1 } ?? 0) % list.count
-          state.selectedID = list[next].id
-          state.tool = list[next].tool
+          state.selectMarker(list[next].id)
         }
       default: super.keyDown(with: event)
       }

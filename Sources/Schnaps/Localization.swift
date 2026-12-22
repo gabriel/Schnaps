@@ -20,6 +20,8 @@ private enum SchnapsTranslations {
         return result
     }()
     static let catalog = """
+        File|文件|Archivo|Fichier|File|ファイル|Файл
+        Close Window|关闭窗口|Cerrar ventana|Fermer la fenêtre|Chiudi finestra|ウインドウを閉じる|Закрыть окно
         General|通用|General|Général|Generali|一般|Основные
         Screenshots|截图|Capturas|Captures d’écran|Screenshot|スクリーンショット|Снимки экрана
         Tolerance|容差|Tolerancia|Tolérance|Tolleranza|許容値|Допуск

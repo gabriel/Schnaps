@@ -186,6 +186,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let appItem = NSMenuItem()
         appItem.submenu = appMenu
         mainMenu.addItem(appItem)
+        let fileMenu = NSMenu(title: L("File"))
+        fileMenu.addItem(withTitle: L("Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let fileItem = NSMenuItem()
+        fileItem.submenu = fileMenu
+        mainMenu.addItem(fileItem)
         let editItem=NSMenuItem();editItem.submenu=editMenu;mainMenu.addItem(editItem)
         NSApp.mainMenu = mainMenu
     }

@@ -80,7 +80,7 @@ final class ShortcutSettings: ObservableObject {
             return "Use a letter, number, or symbol with Command, Control, or Option."
         }
         let key = binding.key.lowercased()
-        if (flags == .command && ["q", ",", "h", " ", "c", "v", "x", "a", "z", "f", "g"].contains(key))
+        if (flags == .command && ["q", "w", ",", "h", " ", "c", "v", "x", "a", "z", "f", "g"].contains(key))
             || (flags == [.command, .shift] && ["z", "g"].contains(key)) {
             return "This shortcut is reserved by macOS or Schnaps."
         }
