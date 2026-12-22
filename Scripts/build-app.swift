@@ -104,8 +104,10 @@ for source in try manager.contentsOfDirectory(at:root.appendingPathComponent("As
 }
 let distribution = identity.hasPrefix("Developer ID Application:")
 let signingOptions = distribution ? ["--timestamp", "--options", "runtime"] : ["--timestamp=none"]
+let releaseKeychain = isDebug ? nil : ProcessInfo.processInfo.environment["SCHNAPS_RELEASE_KEYCHAIN"]
+let keychainOptions = releaseKeychain.map { ["--keychain", $0] } ?? []
 func sign(_ path: URL) throws {
-    _ = try run("/usr/bin/codesign", ["--force", "--sign", identity] + signingOptions + [path.path])
+    _ = try run("/usr/bin/codesign", ["--force", "--sign", identity] + signingOptions + keychainOptions + [path.path])
 }
 // Sign nested code from the inside out; never rely on --deep to produce a release signature.
 let version = framework.appendingPathComponent("Versions/B")

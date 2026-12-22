@@ -8,6 +8,9 @@ struct PublishError: LocalizedError {
 struct Runner {
     let root: URL
     var environment = ProcessInfo.processInfo.environment
+    var keychainOptions: [String] {
+        environment["SCHNAPS_RELEASE_KEYCHAIN"].map { ["--keychain", $0] } ?? []
+    }
     @discardableResult func run(_ args: [String], capture: Bool = false, captureStandardError: Bool = false) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -31,7 +34,7 @@ enum NotarizationPreflight {
     static func validate(runner: Runner, profile: String) throws {
         do {
             try runner.run(
-                ["xcrun", "notarytool", "history", "--keychain-profile", profile, "--output-format", "json"],
+                ["xcrun", "notarytool", "history", "--keychain-profile", profile] + runner.keychainOptions + ["--output-format", "json"],
                 capture: true, captureStandardError: true)
         } catch {
             let diagnostic = error.localizedDescription

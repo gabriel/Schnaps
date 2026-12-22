@@ -6,7 +6,7 @@
 
 Legacy clients use `https://github.com/gabriel/Schnaps/releases/latest/download/appcast.xml`, which redirects to the repository under `rel-me`. Keep the old repository path available for GitHub’s redirects, including those used by historical enclosure URLs. New builds use the combined Stable/Beta feed described below. Each latest stable release must include its signed feed and the stable `Schnaps.dmg` download alias. Enclosures use immutable versioned GitHub release asset URLs.
 
-The public Ed25519 key is safe to commit. The private key is stored only in the macOS login Keychain under account `com.gabrielhandford.Schnaps`. Never export it into this repository. Preserve it for future releases; Sparkle key rotation requires following Sparkle's signed-update migration procedure.
+The public Ed25519 key is safe to commit. By default the private key is stored in the macOS login Keychain under account `com.gabrielhandford.Schnaps`. Never export it into this repository. Preserve it for future releases; Sparkle key rotation requires following Sparkle's signed-update migration procedure.
 
 ## Local prerequisites
 
@@ -15,6 +15,49 @@ The public Ed25519 key is safe to commit. The private key is stored only in the 
 - An installed Developer ID Application certificate with its private key.
 - A valid `notarytool` Keychain credential profile for the certificate's developer team.
 - Sparkle's Ed25519 signing key in Keychain. For a new project only, generate it with `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account com.gabrielhandford.Schnaps`, then update the public key in the release config before shipping.
+
+## Unattended signing over SSH
+
+The Make publisher reads `~/Library/Application Support/Schnaps Release/signing.json`
+when present. To use another directory, set `SCHNAPS_RELEASE_SIGNING_DIR`
+to its absolute path. An explicit directory requires a valid configuration.
+Without either setting the publisher uses the login Keychain. Create the
+directory with mode 700 under the release account and keep the settings,
+Keychain, password file and Sparkle export owner-only (mode 600 or 400).
+Use absolute paths to a dedicated file Keychain and its raw password file.
+The password file must contain the exact password bytes without a trailing newline.
+
+```json
+{
+  "keychain": "/Users/release/Library/Application Support/Signing/signing.keychain-db",
+  "passwordFile": "/Users/release/Library/Application Support/Signing/keychain-password",
+  "notaryProfile": "Schnaps"
+}
+```
+
+The Keychain must contain the existing Developer ID Application identity
+authorized for `codesign` and a validated notarization profile for the same team.
+An existing dedicated Keychain and profile for that team can be reused.
+Otherwise import the identity into a separate Keychain using Keychain Access
+and run `xcrun notarytool store-credentials Schnaps --keychain /absolute/path/to/signing.keychain-db`.
+Keep the login Keychain as the macOS default. The publisher unlocks the
+selected Keychain without changing the search list.
+
+On the original signing Mac, export the **existing** Sparkle key once to an
+owner-only directory outside the checkout. Use the pinned
+`.build/artifacts/sparkle/Sparkle/bin/generate_keys --account com.gabrielhandford.Schnaps -x /private/path/sparkle-key`.
+Transfer it securely to `sparkle-key` beside `signing.json` and remove the
+temporary export. Anyone with access to the release files can sign updates.
+Never put key contents or passwords in shell arguments, Git or logs.
+
+Run `make check-release-credentials` under the release account. It verifies a
+test signature against the public key in `Config/Release.json`, signs and
+verifies a temporary executable and queries Apple without publishing.
+Once this passes, `make beta`, `make release` and `make promote` use these
+settings for signing and notarization, including feed updates and retries.
+Git and GitHub CLI access must also work in that session. A configured but
+incomplete setup stops the publisher. Direct Swift packaging below uses
+interactive defaults unless launched by the publisher.
 
 ## Build and notarize
 
@@ -73,7 +116,7 @@ make beta                      # Build, sign, notarize, and publish the next bet
 make beta ARGS='--version 0.7.0' # Start a new beta series explicitly
 ```
 
-The publisher uses the Keychain notary profile `Schnaps` by default and automatically selects a Developer ID Application identity only when exactly one is installed. Override `SCHNAPS_SIGN_IDENTITY` and `SCHNAPS_NOTARY_PROFILE` when needed. macOS may request access to signing keys; approve those prompts in macOS. Private keys never leave Keychain.
+The publisher uses the Keychain notary profile `Schnaps` by default and automatically selects a Developer ID Application identity only when exactly one is installed. Override `SCHNAPS_SIGN_IDENTITY` and `SCHNAPS_NOTARY_PROFILE` when needed. macOS may request access to signing keys; approve those prompts in macOS. For unattended signing, configure the dedicated credentials below.
 
 If the notarization preflight reports HTTP 403 with a missing or expired agreement, the team's Account Holder must sign in to [Apple Developer](https://developer.apple.com/account/) and accept the required agreements, then retry `make beta` (or the original publish target). This is an Apple account requirement; changing the Keychain profile does not resolve it. See [Apple's access guidance](https://developer.apple.com/help/account/access/resolving-access-issues). A failure at this preflight happens before packaging or uploading, so rerun the original command after resolving it. Other preflight failures preserve the `notarytool` diagnostic; only an explicit missing Keychain profile error recommends changing `SCHNAPS_NOTARY_PROFILE`.
 

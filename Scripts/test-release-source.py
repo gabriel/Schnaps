@@ -38,7 +38,7 @@ class ReleaseSourceTests(unittest.TestCase):
         # Pretend the publisher is built, without compiling or running release code.
         for source in ("Sources/MeasurementCore/ReleaseChannel.swift",
                        "Sources/MeasurementCore/ReleaseFeed.swift", "Scripts/Publish/Preflight.swift",
-                       "Scripts/Publish/main.swift"):
+                       "Scripts/Publish/Signing.swift", "Scripts/Publish/main.swift"):
             path = self.repo / source
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
@@ -116,6 +116,8 @@ class PublisherRecoveryTests(unittest.TestCase):
         self.commands.mkdir()
         self.environment = dict(os.environ, PATH=str(self.commands) + os.pathsep + os.environ["PATH"])
         self.environment.pop("SCHNAPS_SIGN_IDENTITY", None)
+        self.environment["CFFIXED_USER_HOME"] = str(self.root)
+        self.environment.pop("SCHNAPS_RELEASE_SIGNING_DIR", None)
         self.revision = "a" * 40
         self.stub("git", f"echo {self.revision}")
         self.stub("gh", "echo '[]'")
@@ -155,6 +157,56 @@ class PublisherRecoveryTests(unittest.TestCase):
             retry = self.publish("--plan")
             self.assertEqual(retry.returncode, 0, retry.stderr)
             self.assertEqual(self.lock.stat().st_ino, inode)
+
+    def test_dedicated_signing_refuses_missing_or_unprotected_keys(self):
+        directory = self.root / "Library/Application Support/Schnaps Release"
+        directory.mkdir(parents=True, mode=0o700)
+        self.environment["SCHNAPS_RELEASE_SIGNING_DIR"] = str(directory)
+        settings = directory / "signing.json"
+        settings.write_text(json.dumps({
+            "keychain": "/fixture/release.keychain-db", "passwordFile": "/fixture/password",
+            "notaryProfile": "Test Profile",
+        }))
+        settings.chmod(0o600)
+        key = directory / "sparkle-key"
+        self.stub("gh", "touch github-called; exit 1")
+        for state in ("missing", "public", "symlink", "private"):
+            with self.subTest(state=state):
+                if state == "public":
+                    key.write_text("fixture")
+                    key.chmod(0o644)
+                if state == "symlink":
+                    key.unlink()
+                    key.symlink_to(settings)
+                if state == "private":
+                    key.unlink()
+                    key.write_text("fixture")
+                    key.chmod(0o600)
+                result = self.publish()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("/fixture/release.keychain-db" if state == "private" else str(key), result.stderr)
+                self.assertFalse((self.root / "github-called").exists())
+
+    def test_plan_verifies_dedicated_sparkle_key_without_unlocking_apple_keychain(self):
+        directory = self.root / "Library/Application Support/Schnaps Release"
+        directory.mkdir(parents=True, mode=0o700)
+        self.environment["SCHNAPS_RELEASE_SIGNING_DIR"] = str(directory)
+        settings = directory / "signing.json"
+        settings.write_text(json.dumps({
+            "keychain": "/unavailable", "passwordFile": "/unavailable", "notaryProfile": "Test Profile",
+        }))
+        settings.chmod(0o600)
+        key = directory / "sparkle-key"
+        key.write_text("fixture")
+        key.chmod(0o600)
+        signer = self.root / ".build/artifacts/sparkle/Sparkle/bin/sign_update"
+        signer.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > arguments\necho YQ==\n')
+        signer.chmod(0o755)
+        result = self.publish("--plan")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not match", result.stderr)
+        self.assertEqual((self.root / "arguments").read_text().splitlines(),
+                         ["--ed-key-file", str(key), "-p", "Config/Release.json"])
 
     def test_legacy_directory_reports_manual_migration(self):
         self.lock.mkdir(parents=True)
