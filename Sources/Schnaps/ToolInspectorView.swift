@@ -62,7 +62,7 @@ struct ToolInspectorView: View {
 
   @ViewBuilder private var toolControls: some View {
     Section {
-      SettingsPicker("Tool", selection: Binding(get: { tools.tool }, set: tools.selectTool)) {
+      SettingsPicker("Tool", selection: Binding(get: { tools.tool }, set: { tools.selectTool($0) })) {
         ForEach(DesignTool.allCases) { Label($0.rawValue, systemImage: $0.symbol).tag($0) }
       }
       if tools.tool != .loupe && tools.tool != .crosshair {
@@ -125,7 +125,9 @@ struct ToolInspectorView: View {
         ContentUnavailableView("No markers", systemImage: "ruler",
           description: Text("Add a marker to adjust its position, size, and style."))
       } else {
-        SettingsPicker("Selected marker", selection: Binding(get: { tools.selectedID }, set: tools.selectMarker)) {
+        SettingsPicker("Selected marker", selection: Binding(
+          get: { tools.selectedID }, set: { tools.selectMarker($0) }
+        )) {
           Text("None").tag(UUID?.none)
           ForEach(Array(tools.markers.enumerated()), id: \.element.id) { index, marker in
             Text("\(index + 1). \(marker.tool.rawValue)").tag(Optional(marker.id))
