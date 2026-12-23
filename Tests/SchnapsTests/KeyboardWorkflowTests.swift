@@ -187,3 +187,93 @@ extension OverlayStartupTests {
         #expect(dismissed == 1)
     }
 }
+
+extension OverlayStartupTests {
+    @Test func linkedDragRespectsChangesMadeDuringTheDrag() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let screen = try #require(NSScreen.main)
+        let id = DesignTools.displayID(screen)
+        let tools = DesignTools(defaults: defaults)
+        let rect = CGRect(x: 0, y: 0, width: 700, height: 500)
+        let canvas = DesignCanvas(frame: rect, screen: screen, state: tools)
+        let panel = NSPanel(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = canvas
+        defer { panel.close() }
+        let first = DesignMarker(tool: .frames, display: id, x: 20, y: 50, width: 130, height: 170)
+        let other = DesignMarker(tool: .frames, display: id, x: 250, y: 50, width: 130, height: 170)
+        tools.markers = [first, other]
+        tools.visible = true
+        tools.editing = true
+        tools.linked = true
+        let start = CGPoint(x: 21, y: 132)
+        #expect(canvas.cursor(at: start) == .openHand)
+        canvas.mouseMoved(with: try mouse(.mouseMoved, canvas, start.x, start.y))
+        canvas.mouseDown(with: try mouse(.leftMouseDown, canvas, start.x, start.y))
+        #expect(canvas.isDraggingMarker)
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged, canvas, start.x + 10, start.y))
+        #expect(tools.markers.map(\.x) == [30, 260])
+        tools.markers[1].locked = true
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged, canvas, start.x + 20, start.y))
+        #expect(tools.markers.map(\.x) == [40, 260])
+        #expect(tools.markers[1].locked)
+        tools.removeMarker(id: first.id)
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged, canvas, start.x + 30, start.y))
+        canvas.mouseUp(with: try mouse(.leftMouseUp, canvas, start.x + 30, start.y))
+        #expect(tools.markers.map(\.id) == [other.id])
+        #expect(!canvas.isDragging)
+    }
+}
+
+extension OverlayStartupTests {
+    @Test func guideLineCanBeDraggedAwayFromItsLabel() throws {
+        _ = NSApplication.shared
+        let rect = CGRect(x: 0, y: 0, width: 480, height: 400)
+        let view = MeasurementView(frame: rect, scale: 1, snapshot: nil, mode: .area)
+        let panel = NSPanel(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = view
+        defer { panel.close() }
+        view.mouseMoved(with: try mouse(.mouseMoved, view, 170, 130))
+        view.keyDown(with: try key(9, "v", .shift))
+        view.keyDown(with: try key(4, "h", .shift))
+        #expect(view.interactionCursor(at: CGPoint(x: 170, y: 300)) == .openHand)
+        view.mouseDown(with: try mouse(.leftMouseDown, view, 170, 300))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, view, 270, 310))
+        view.mouseUp(with: try mouse(.leftMouseUp, view, 270, 310))
+        #expect(view.interactionCursor(at: CGPoint(x: 170, y: 300)) == nil)
+        #expect(view.interactionCursor(at: CGPoint(x: 270, y: 300)) == .openHand)
+        #expect(view.interactionCursor(at: CGPoint(x: 400, y: 130)) == .openHand)
+    }
+}
+
+extension OverlayStartupTests {
+    @Test(.enabled(if: TestSession.visibleWindows))
+    func releasingOutsideCanvasAndEndingEditBothCancelDrag() throws {
+        let app = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tools = DesignTools(defaults: defaults)
+        let controller = DesignToolsController(state: tools, captureScreens: { [:] })
+        defer { controller.stop() }
+        controller.activate(.frames)
+        tools.update { $0.x = 30; $0.y = 30; $0.width = 120; $0.height = 120 }
+        let canvas = try #require(app.windows.compactMap { $0.contentView as? DesignCanvas }.first {
+            $0.state === tools && DesignTools.displayID($0.display) == tools.selected?.display
+        })
+        canvas.mouseDown(with: try mouse(.leftMouseDown, canvas, 60, 70))
+        #expect(canvas.isDraggingMarker)
+        app.sendEvent(try mouse(.leftMouseUp, canvas, -20, -20))
+        #expect(!canvas.isDragging)
+        canvas.mouseDown(with: try mouse(.leftMouseDown, canvas, 60, 70))
+        #expect(canvas.isDraggingMarker)
+        tools.editing = false
+        #expect(!canvas.isDragging)
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged, canvas, 120, 110))
+        #expect(tools.selected?.x == 30)
+    }
+}

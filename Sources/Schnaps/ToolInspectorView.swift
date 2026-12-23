@@ -352,10 +352,7 @@ struct ToolInspectorView: View {
       Section("Palette") {
         ForEach(tools.swatches, id: \.self) { hex in
           LabeledContent {
-            Button(hex) {
-              NSPasteboard.general.clearContents()
-              NSPasteboard.general.setString(hex, forType: .string)
-            }
+            Button(hex) { tools.copyColorValue(hex) }
           } label: {
             Color(nsColor: NSColor(schnapsHex: hex + "FF") ?? .clear).frame(width: 24, height: 16)
               .accessibilityLabel(hex)

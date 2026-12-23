@@ -35,3 +35,11 @@ Monitor PR #139 again after the coverage and system mock changes. Verify both ma
 ## Delegated follow-up
 
 Monitor PR #139 again after enabling native UI workflows in CI without Screen Recording. Check both macOS jobs at the newest head, fix any regressions, test, commit, push and monitor again until green. Leave the PR open and report the verified SHA and results or a concrete blocker. This prompt is already logged.
+
+## Follow-up request
+
+> Go through the remaining 466 uncovered lines and see how close you can get to 100% with more mocks. Fix any additional bugs you find. Dont force it with code that might break things
+
+## Delegated follow-up
+
+Monitor PR #139 again after the remaining coverage audit and mock-driven fixes. Check both macOS jobs on the latest head, diagnose and fix failures caused by this change, test, commit and push fixes, then monitor again until green. Keep changes low-risk, leave the PR open and report the verified SHA and results or a concrete blocker. This prompt is already logged.

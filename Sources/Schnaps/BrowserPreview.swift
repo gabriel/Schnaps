@@ -23,14 +23,23 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
   var canExport: Bool { pageLoaded && !busy }
   @Published var grid = false
   @Published var columns = 12
-  @Published var busy = false
+  @Published private var loading = false
+  @Published private(set) var exporting = false
+  var busy: Bool { loading || exporting }
+  // A reload can replace the document while keeping the same URL.
+  private var documentID = UUID()
   @Published var error: String?
   private var window: NSWindow?
   private let dialogs: FileDialogs
   private let navigate: (WKWebView, URLRequest) -> Void
+  private let snapshot: @MainActor (WKWebView, WKSnapshotConfiguration) async throws -> NSImage
   init(dialogs: FileDialogs = FileDialogs(),
+       snapshot: @escaping @MainActor (WKWebView, WKSnapshotConfiguration) async throws -> NSImage = {
+         try await $0.takeSnapshot(configuration: $1)
+       },
        navigate: @escaping (WKWebView, URLRequest) -> Void = { view, request in view.load(request) }) {
     self.dialogs = dialogs
+    self.snapshot = snapshot
     self.navigate = navigate
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
@@ -56,6 +65,7 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
     window?.makeKeyAndOrderFront(nil)
   }
   func load() {
+    guard !busy else { return }
     let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let url = URL(string: text.contains("://") ? text : "https://" + text),
       ["https", "http"].contains(url.scheme?.lowercased()), url.host?.isEmpty == false,
@@ -65,17 +75,18 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
       return
     }
     address = url.absoluteString
-    busy = true
+    loading = true
     error = nil
     pageLoaded = false
     navigate(webView, URLRequest(url: url))
   }
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-    busy = true
+    documentID = UUID()
+    loading = true
     pageLoaded = false
   }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    busy = false
+    loading = false
     error = nil
     pageLoaded = webView.url != nil
     address = webView.url?.absoluteString ?? address
@@ -90,31 +101,38 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
     navigationFailed(error)
   }
   private func navigationFailed(_ failure: Error) {
-    busy = false
+    loading = false
     pageLoaded = false
     error = (failure as? URLError)?.code == .cancelled ? nil : failure.localizedDescription
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    busy = false
+    documentID = UUID()
+    loading = false
     pageLoaded = false
     error = "The web page stopped responding. Open it again to retry."
   }
 
   func export(png: Bool) {
     guard canExport else { return }
-    busy = true
+    let document = documentID
+    exporting = true
+    error = nil
     Task {
-      defer { busy = false }
+      defer { exporting = false }
+      guard documentID == document else { return }
       do {
         let data = try await capturePage(png: png)
+        guard documentID == document else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = png ? [.png] : [.pdf]
         panel.nameFieldStringValue = "Schnaps Page." + (png ? "png" : "pdf")
         if let url = dialogs.choose(panel) {
           try data.write(to: url, options: .atomic)
         }
-      } catch { self.error = error.localizedDescription }
+      } catch {
+        if documentID == document { self.error = error.localizedDescription }
+      }
     }
   }
   private func capturePage(png: Bool) async throws -> Data {
@@ -148,6 +166,7 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
     }
   }
   private func capturePNG() async throws -> Data {
+    let document = documentID
     let originalURL = webView.url
     let setup = #"""
       const x=scrollX,y=scrollY;
@@ -205,7 +224,7 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
       context.fill(CGRect(x: 0, y: 0, width: width, height: height))
       var y = 0.0
       while y < Double(height) {
-        guard webView.url == originalURL else {
+        guard documentID == document, webView.url == originalURL else {
           throw TextCodecError.invalid(
             "The page changed during capture. Try again after it finishes loading.")
         }
@@ -221,7 +240,7 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
         config.rect = CGRect(x: 0, y: offset, width: Double(width), height: part)
         config.snapshotWidth = NSNumber(value: width)
         config.afterScreenUpdates = true
-        let image = try await webView.takeSnapshot(configuration: config)
+        let image = try await snapshot(webView, config)
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
           throw ScreenshotExport.ExportError.encoding
         }

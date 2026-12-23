@@ -33,9 +33,9 @@ Swift Testing covers reverse drags, clipping, constrained squares, Retina units,
 
 Run `mise run coverage` or `sh Scripts/test-coverage.sh` for the default suite. The report uses the instrumented app executable and SwiftPM’s merged test profile. It includes every Swift file in `Sources/` and excludes tests and third-party dependencies. The Lines column measures executed source lines. It doesn't indicate that every control or combination of settings has been exercised.
 
-CI sets `SCHNAPS_TEST_UI=1` for four additional workflows that briefly present windows. They exercise app launch and menus, offline WebKit export, live preview polling and the design tool controller without requesting screen access. Reproduce this run with `SCHNAPS_TEST_UI=1 sh Scripts/test-coverage.sh`.
+CI sets `SCHNAPS_TEST_UI=1` for additional workflows that briefly present windows. They exercise app launch and menus, offline WebKit export and reloads, live preview polling, interrupted drags and the design tool controller without requesting screen access. Reproduce this run with `SCHNAPS_TEST_UI=1 sh Scripts/test-coverage.sh`.
 
-For the full local pass, run `SCHNAPS_TEST_WINDOW_SERVER=1 sh Scripts/test-coverage.sh` from an interactive macOS session with Screen Recording access. It briefly presents test windows, launches the app delegate inside the test host, checks live and frozen captures, and saves an offline WebKit fixture as PNG and PDF. The tests use temporary files and private pasteboards. They simulate login approval, permission decisions, shortcut conflicts, update settings, inaccessible windows, and capture and write failures without changing system permissions or resizing other apps.
+For the full local pass, run `SCHNAPS_TEST_WINDOW_SERVER=1 sh Scripts/test-coverage.sh` from an interactive macOS session with Screen Recording access. It briefly presents test windows, launches the app delegate inside the test host, checks live and frozen captures, and saves an offline WebKit fixture as PNG and PDF. The tests use temporary files and private pasteboards. They simulate login approval, permission decisions, shortcut conflicts, update settings, inaccessible windows, malformed Accessibility attributes, rejected clipboard writes, and capture and file errors without changing system permissions or resizing other apps.
 
 ## Design tools
 

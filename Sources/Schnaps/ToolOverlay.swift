@@ -24,6 +24,9 @@ final class ToolOverlayController: NSObject, NSWindowDelegate, NSPopoverDelegate
     var measure: ((MeasurementMode) -> Void)?
     var activateTool: ((DesignTool) -> Void)?
     var activateScreen: ((ScreenTemplate) -> Void)?
+    var presentTemplateMenu: (NSMenu, NSPoint, NSButton) -> Void = { menu, origin, button in
+        menu.popUp(positioning: nil, at: origin, in: button)
+    }
     var showText: ((NSWindow) -> Void)?
     var beforeInspecting: (() -> Void)?
     var isEnabled: Bool { preferences.isEnabled }
@@ -165,7 +168,7 @@ final class ToolOverlayController: NSObject, NSWindowDelegate, NSPopoverDelegate
             if tool == .screens {
                 let menu = ScreenTemplateMenu.make(target: self, action: #selector(chooseScreenTemplate(_:)))
                 let lowerEdge = sender.isFlipped ? sender.bounds.maxY : sender.bounds.minY
-                menu.popUp(positioning: nil, at: NSPoint(x: sender.bounds.minX, y: lowerEdge), in: sender)
+                presentTemplateMenu(menu, NSPoint(x: sender.bounds.minX, y: lowerEdge), sender)
             } else {
                 activateTool?(tool)
             }

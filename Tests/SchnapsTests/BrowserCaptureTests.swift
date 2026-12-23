@@ -79,7 +79,8 @@ extension OverlayStartupTests {
     #expect(model.error == nil)
     try await export(png: false, to: folder)
     #expect(model.error != nil)
-    model.error = nil
+    try await export(png: false, to: pdfURL)
+    #expect(model.error == nil)
     _ = try await view.evaluateJavaScript("document.body.style.height='33000px'")
     try await export(png: true, to: pngURL)
     #expect(model.error?.contains("too large") == true)
@@ -103,6 +104,8 @@ extension OverlayStartupTests {
     }
     model.address = "  example.invalid/a path  "
     model.load()
+    model.load()
+    #expect(requests.count == 1)
     #expect(requests.first?.url?.absoluteString == "https://example.invalid/a%20path")
     #expect(model.busy && !model.canExport && model.error == nil)
     model.webView(view, didFailProvisionalNavigation: nil, withError: URLError(.notConnectedToInternet))
@@ -116,5 +119,49 @@ extension OverlayStartupTests {
     model.load()
     model.webView(view, didFailProvisionalNavigation: nil, withError: URLError(.cancelled))
     #expect(!model.busy && !model.canExport && model.error == nil)
+  }
+}
+
+extension OverlayStartupTests {
+  @Test(.enabled(if: TestSession.visibleWindows), .timeLimit(.minutes(1)))
+  func exportInterruptedByReloadNeverOffersAStaleFile() async throws {
+    _ = NSApplication.shared
+    let sample = try testSnapshot()
+    var writes = 0
+    var attempts = 0
+    let model = BrowserPreview(dialogs: FileDialogs(choose: { _ in writes += 1; return nil }),
+      snapshot: { view, _ in
+        attempts += 1
+        if attempts == 1 { return NSImage(size: .zero) }
+        // A same-URL reload can start at any tile, including the final one.
+        let delegate = view.navigationDelegate as? BrowserPreview
+        delegate?.webView(view, didStartProvisionalNavigation: nil)
+        return NSImage(cgImage: sample.image, size: .zero)
+      })
+    let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 320, height: 200),
+                        styleMask: .borderless, backing: .buffered, defer: false)
+    panel.isReleasedWhenClosed = false
+    defer { panel.close() }
+    panel.contentView = model.webView
+    panel.orderFrontRegardless()
+    model.webView.loadHTMLString("<!doctype html><body style='margin:0'>One tile</body>", baseURL: nil)
+    for _ in 0..<200 where !model.canExport { try await Task.sleep(for: .milliseconds(25)) }
+    for attempt in 1...3 {
+      try #require(model.canExport)
+      model.export(png: true)
+      for _ in 0..<200 where model.exporting { try await Task.sleep(for: .milliseconds(25)) }
+      #expect(!model.exporting && writes == 0)
+      #expect(attempts == attempt)
+      if attempt == 1 {
+        #expect(model.error != nil && model.canExport)
+      } else {
+        #expect(model.busy && !model.canExport && model.error == nil)
+        model.webView(model.webView, didFinish: nil)
+        #expect(model.canExport)
+        if attempt == 2 {
+          _ = try await model.webView.evaluateJavaScript("document.body.style.height='600px'")
+        }
+      }
+    }
   }
 }

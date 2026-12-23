@@ -26,6 +26,8 @@ struct ScreenSnapshot: Sendable {
     /// Only immutable image/geometry values cross actors. AppKit and capture objects stay on main.
     static func converting(_ image: CGImage, logicalSize: CGSize) async throws -> ScreenSnapshot? {
         try Task.checkCancellation()
+        guard logicalSize.width.isFinite, logicalSize.height.isFinite,
+              logicalSize.width > 0, logicalSize.height > 0 else { return nil }
         let conversion = Task.detached(priority: .userInitiated) { () throws -> ScreenSnapshot? in
             try Task.checkCancellation()
             guard let pixels = PixelBuffer(image: image) else { return nil }

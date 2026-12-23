@@ -130,8 +130,9 @@ extension OverlayStartupTests {
         @MainActor final class Source { var ready = false }
         let source = Source()
         var copies = [Bool]()
+        var opened = 0
         let permission = ScreenRecordingPermission(defaults: defaults, preflight: { allowed },
-            requestAccess: { allowed = true })
+            requestAccess: { allowed = true }, open: { _ in opened += 1 })
         let system = WindowSystem(permission: permission, onScreen: {
             [55: .init(pid: 23, bounds: rect.offsetBy(dx: bounds.minX, dy: bounds.minY))]
         })
@@ -139,8 +140,10 @@ extension OverlayStartupTests {
         let controller = DesignToolsController(state: tools, captureScreens: {
             return source.ready ? [display: fixture] : [:]
         },
-            export: { _, region, copy in
+            export: { snapshot, region, copy in
                 #expect(region == rect)
+                let filtered = snapshot.pixels.bytes != fixture.pixels.bytes
+                #expect(filtered)
                 copies.append(copy)
             }, presentAlert: { _ in
                 alerts += 1
@@ -163,15 +166,59 @@ extension OverlayStartupTests {
         for _ in 0..<50 where tools.error == nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(tools.error != nil && copies.isEmpty)
         source.ready = true
-        tools.vision = .deuteranopia
+        tools.vision = .blur
         tools.capture?(true)
+        // The export should retain the effect chosen at the time of the click.
+        tools.vision = .normal
         for _ in 0..<50 where copies.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(copies == [true])
+        #expect(copies == [true] && tools.error == nil)
         tools.show?(.crosshair)
         #expect(tools.crosshair)
         tools.dismiss?()
         #expect(!tools.crosshair && tools.loupe)
         tools.hide()
         #expect(!tools.isActive)
+        allowed = false
+        controller.activate(.loupe)
+        #expect(opened == 1 && !tools.loupe)
+    }
+}
+
+extension OverlayStartupTests {
+    @Test func accessibilityAttributesRejectMissingAndMalformedGeometry() throws {
+        // The reference supplies identity only. Neither callback talks to another process.
+        let app = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+        var origin = CGPoint(x: -125, y: 32)
+        var dimensions = CGSize(width: 320, height: 200)
+        let point = try #require(AXValueCreate(.cgPoint, &origin))
+        let size = try #require(AXValueCreate(.cgSize, &dimensions))
+        var invalid = CGSize(width: -320, height: 200)
+        let negative = try #require(AXValueCreate(.cgSize, &invalid))
+        var values: [String: CFTypeRef] = [:]
+        var proposed = CGSize.zero
+        var writable = false
+        func windows() -> [WindowSystem.ResizableWindow]? {
+            WindowSystem.accessibilityWindows(for: app, read: { _, key in values[key as String] },
+                writeSize: { _, value in
+                    let decoded = AXValueGetValue(value, .cgSize, &proposed)
+                    return decoded && writable
+                })
+        }
+        #expect(windows() == nil)
+        values[kAXWindowsAttribute] = [app] as CFArray
+        #expect(windows()?.isEmpty == true)
+        values[kAXPositionAttribute] = point
+        for bad in [NSNumber(value: 1) as CFTypeRef, point, negative] {
+            values[kAXSizeAttribute] = bad
+            #expect(windows()?.isEmpty == true)
+        }
+        values[kAXSizeAttribute] = size
+        let target = try #require(windows()?.first)
+        #expect(target.bounds == CGRect(origin: origin, size: dimensions))
+        let next = CGSize(width: 480, height: 240)
+        #expect(!target.resize(next))
+        writable = true
+        #expect(target.resize(next))
+        #expect(proposed == next)
     }
 }

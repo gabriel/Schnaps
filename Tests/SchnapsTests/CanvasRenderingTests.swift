@@ -52,6 +52,19 @@ extension OverlayStartupTests {
                 images.insert(try render())
                 tools.update { $0.vertical = true }
                 images.insert(try render())
+                let two = try render()
+                for index in [3, 2, 1] {
+                    tools.markers.append(DesignMarker(tool: .guides, display: id,
+                        x: 30 + Double(index) * 100, y: 60, vertical: true))
+                }
+                let multiple = try render()
+                #expect(multiple != two)
+                let guide = try #require(tools.selected)
+                let captions = canvas.markerLabelRects(for: guide)
+                try #require(captions.count == 2)
+                // Use the nearest following guide even though it was added last.
+                let midpoint = CGFloat((guide.x + 130) / 2)
+                #expect(captions[1].minX == midpoint)
             }
         }
         #expect(images.count == 7)

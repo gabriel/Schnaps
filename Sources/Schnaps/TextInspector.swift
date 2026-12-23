@@ -150,6 +150,15 @@ final class TextInspectorSession: ObservableObject {
     } catch { fileError = error.localizedDescription }
   }
 
+  func insert(_ character: String, font: String?) {
+    input += character
+    if let font { fontName = font }
+  }
+
+  func composeNFC() { input = input.precomposedStringWithCanonicalMapping }
+  func decomposeNFD() { input = input.decomposedStringWithCanonicalMapping }
+  func composeNFKC() { input = input.precomposedStringWithCompatibilityMapping }
+
   func saveCharacters() {
     CharacterPalette.add(input, font: fontName, favorites: &favorites, fonts: &favoriteFonts)
     persistCharacters()
@@ -291,8 +300,7 @@ struct TextInspectorView: View {
       ForEach(Array(matches.prefix(60).enumerated()), id: \.offset) { _, match in
         LabeledContent {
           Button(match.name) {
-            session.input += match.character
-            if let name = match.fontName { session.fontName = name }
+            session.insert(match.character, font: match.fontName)
           }.lineLimit(2)
         } label: {
           HStack {
@@ -331,15 +339,9 @@ struct TextInspectorView: View {
   }
 
   @ViewBuilder private var normalizationActions: some View {
-    Button("Compose NFC") {
-      session.input = session.input.precomposedStringWithCanonicalMapping
-    }
-    Button("Decompose NFD") {
-      session.input = session.input.decomposedStringWithCanonicalMapping
-    }
-    Button("Compatibility NFKC") {
-      session.input = session.input.precomposedStringWithCompatibilityMapping
-    }
+    Button("Compose NFC", action: session.composeNFC)
+    Button("Decompose NFD", action: session.decomposeNFD)
+    Button("Compatibility NFKC", action: session.composeNFKC)
   }
 
   @ViewBuilder private var glyphs: some View {
@@ -374,8 +376,7 @@ struct TextInspectorView: View {
       ForEach(session.favorites, id: \.self) { value in
         HStack {
           Button {
-            session.input += value
-            if let family = session.favoriteFonts[value] { session.fontName = family }
+            session.insert(value, font: session.favoriteFonts[value])
           } label: {
             Text(value).font(session.favoriteFonts[value].map { Font.custom($0, size: 18) } ?? .body)
           }

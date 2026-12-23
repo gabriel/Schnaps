@@ -6,6 +6,17 @@ import Testing
 @testable import Schnaps
 
 @MainActor
+final class MockScreenAccess {
+    var allowed = false
+    private(set) var checks = 0
+
+    func preflight() -> Bool {
+        checks += 1
+        return allowed
+    }
+}
+
+@MainActor
 final class MockLoginService: LoginService {
     var status = SMAppService.Status.notRegistered
     var requiresApproval = false

@@ -74,3 +74,35 @@ extension OverlayStartupTests {
         #expect(tools.error != nil && tools.markers.count == 100)
     }
 }
+
+extension OverlayStartupTests {
+    @Test func unknownPreferencesUseDefaults() {
+        let d = UserDefaults.standard
+        let keys = [PreferenceKey.unit, PreferenceKey.clipboardFormat, PreferenceKey.toleranceScrollSensitivity,
+                    PreferenceKey.aspectStyle]
+        let saved = keys.map { ($0, d.object(forKey: $0)) }
+        defer { for (key, value) in saved { d.set(value, forKey: key) } }
+        for key in keys { d.set("unrecognized", forKey: key) }
+        #expect(MeasurementPreferences.presentation.unit == .points)
+        #expect(MeasurementPreferences.presentation.clipboardFormat == .widthHeight)
+        #expect(MeasurementPreferences.toleranceScrollSensitivity == .defaultValue)
+        #expect(MeasurementPreferences.color("missing-\(UUID())").schnapsHex == "FF375FFF")
+    }
+
+    @Test func captionsStayInsideFullyOccupiedDisplays() {
+        let bounds = CGRect(x: 0, y: 0, width: 72, height: 42)
+        let size = CGSize(width: 110, height: 44)
+        let span = DimensionSpan(start: CGPoint(x: 0, y: 21), end: CGPoint(x: 72, y: 21))
+        let area = AreaMeasurementLabel.frame(for: bounds, size: size, in: bounds, avoiding: [bounds])
+        let line = DimensionLabelPlacement.frame(for: span, size: size, in: bounds, avoiding: [bounds])
+        #expect(area == bounds.insetBy(dx: 8, dy: 8))
+        #expect(line == area)
+        let control = OverlayControlPlacement.frame(size: size, around: bounds, in: bounds, avoiding: [bounds])
+        #expect(control == bounds)
+        let preferred = CGRect(x: 0, y: 10, width: 38, height: 22)
+        let ruler = RulerCaptionPlacement.rect(preferred: preferred, origin: span.start,
+            angle: 0, bounds: bounds, length: span.length)
+        #expect(bounds.contains(ruler))
+        #expect(ruler.minY == 0 || ruler.maxY == bounds.maxY)
+    }
+}

@@ -104,6 +104,15 @@ struct ScreenSnapshotConversionTests {
     #expect(converted.dimensions(at: CGPoint(x: 1, y: 1), tolerance: 0) != nil)
   }
 
+  @Test func invalidDisplayGeometryDoesNotProduceAnUnusableScale() async throws {
+    let image = try previewTestImage()
+    for size in [CGSize.zero, CGSize(width: -1, height: 12),
+                 CGSize(width: 12, height: CGFloat.nan), CGSize(width: CGFloat.infinity, height: 12)] {
+      let converted = try await ScreenSnapshot.converting(image, logicalSize: size)
+      #expect(converted == nil)
+    }
+  }
+
   @Test func cancelledCaptureDoesNotReturnConvertedPixels() async throws {
     let image = try previewTestImage()
     let conversion = Task {

@@ -16,13 +16,23 @@ enum ScreenshotSound: String, CaseIterable {
 }
 
 @MainActor
+protocol ScreenshotPasteboard {
+    func clearContents() -> Int
+    func writeObjects(_ objects: [NSPasteboardWriting]) -> Bool
+    func setData(_ data: Data?, forType type: NSPasteboard.PasteboardType) -> Bool
+}
+
+extension NSPasteboard: ScreenshotPasteboard {}
+
+@MainActor
 enum ScreenshotExport {
     enum ExportError: LocalizedError {
-        case noCapture, emptySelection, encoding
+        case noCapture, emptySelection, encoding, clipboard
         var errorDescription: String? {
             switch self {
             case .noCapture: L("Screen Recording is needed for screenshots.")
             case .emptySelection: L("Select an area or point between edges first.")
+            case .clipboard: L("The screenshot could not be copied. Try again or save it to a file.")
             case .encoding: L("The screenshot could not be encoded.")
             }
         }
@@ -68,7 +78,8 @@ enum ScreenshotExport {
     }
     static func export(
         snapshot: ScreenSnapshot, region: CGRect, copy: Bool, togglePadding: Bool,
-        defaults d: UserDefaults = .standard, pasteboard: NSPasteboard = .general
+        defaults d: UserDefaults = .standard, pasteboard: any ScreenshotPasteboard = NSPasteboard.general,
+        playSound: (ScreenshotSound) -> Void = { $0.play() }
     ) throws -> URL? {
         let format = d.string(forKey: PreferenceKey.screenshotFormat) == "jpg" ? "jpg" : "png"
         let image = try image(
@@ -77,11 +88,11 @@ enum ScreenshotExport {
             scaleTo1x: d.bool(forKey: PreferenceKey.screenshotScale))
         let data = try encoded(image, format: format)
         if copy {
-            pasteboard.clearContents()
-            pasteboard.writeObjects([NSImage(cgImage: image, size: .zero)])
-            pasteboard.setData(
-                data,
-                forType: NSPasteboard.PasteboardType(format == "jpg" ? UTType.jpeg.identifier : UTType.png.identifier))
+            let type = NSPasteboard.PasteboardType(format == "jpg" ? UTType.jpeg.identifier : UTType.png.identifier)
+            _ = pasteboard.clearContents()
+            guard pasteboard.writeObjects([NSImage(cgImage: image, size: .zero)]),
+                  pasteboard.setData(data, forType: type)
+            else { throw ExportError.clipboard }
         }
         var url: URL?
         if !copy {
@@ -102,7 +113,7 @@ enum ScreenshotExport {
             url = candidate
         }
         if d.bool(forKey: PreferenceKey.screenshotSound) {
-            ScreenshotSound.selected(forCopy: copy, in: d).play()
+            playSound(ScreenshotSound.selected(forCopy: copy, in: d))
         }
         return url
     }

@@ -108,6 +108,25 @@ extension OverlayStartupTests {
             let sent = button.sendAction(button.action, to: button.target)
             #expect(sent)
         }
+        #expect(!toolbar.canBecomeMain)
+        let palette = try #require(toolbar.delegate as? ToolOverlayController)
+        let template = try #require(ScreenTemplate.tablets.first)
+        palette.presentTemplateMenu = { menu, point, button in
+            #expect(point.x == button.bounds.minX)
+            guard let submenu = menu.items.compactMap(\.submenu).first(where: {
+                ($0.items.first?.representedObject as? ScreenTemplate)?.id == template.id
+            }) else {
+                Issue.record("Missing tablet menu")
+                return
+            }
+            submenu.performActionForItem(at: 0)
+        }
+        try invoke("Screens")
+        #expect(DesignTools.shared.selected?.tool == .screens)
+        #expect(DesignTools.shared.selected?.width == template.width)
+        let tabletID = try #require(DesignTools.shared.selectedID)
+        toolbar.cancelOperation(nil)
+        #expect(DesignTools.shared.markers.first { $0.id == tabletID }?.isVisible == false)
         try invoke("Measure Area")
         #expect(overlay.isActive)
         try invoke("Text Inspector")
@@ -191,6 +210,9 @@ extension OverlayStartupTests {
         #expect(system.onScreen()[browserID]?.pid == ProcessInfo.processInfo.processIdentifier)
         if TestSession.screenCapture {
             try #require(CGPreflightScreenCaptureAccess())
+            let approved = ScreenRecordingPermission(defaults: isolated)
+            await approved.request()
+            #expect(approved.granted)
             var available = try await system.shareable()
             for _ in 0..<10 where !available.contains(where: { $0.id == browserID }) {
                 try await Task.sleep(for: .milliseconds(100))

@@ -32,7 +32,9 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
   private let captureWindow: @MainActor (UInt32) async throws -> NSImage
 
   init(pasteboard: NSPasteboard = .general, dialogs: FileDialogs = FileDialogs(),
-       captureWindow: @escaping @MainActor (UInt32) async throws -> NSImage = ImagePreview.captureWindow) {
+       captureWindow: @escaping @MainActor (UInt32) async throws -> NSImage = {
+         try await ImagePreview.captureWindow($0, permission: .shared)
+       }) {
     self.dialogs = dialogs
     self.pasteboard = pasteboard
     self.captureWindow = captureWindow
@@ -147,9 +149,9 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
       setLive(false)
     }
   }
-  private static func captureWindow(_ windowID: UInt32) async throws -> NSImage {
-    ScreenRecordingPermission.shared.refresh()
-    guard ScreenRecordingPermission.shared.granted else {
+  static func captureWindow(_ windowID: UInt32, permission: ScreenRecordingPermission) async throws -> NSImage {
+    permission.refresh()
+    guard permission.granted else {
       throw PreviewError.permissionDenied
     }
     // Match the window picker. WindowServer can retain a closed window's last frame.

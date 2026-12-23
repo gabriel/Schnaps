@@ -112,3 +112,59 @@ import Testing
   let cleared = TextInspectorSession(defaults: defaults)
   #expect(cleared.favorites.isEmpty && cleared.favoriteFonts.isEmpty)
 }
+
+/// Resolve the sibling SwiftPM executable so these checks include main(), exit codes and streams.
+private final class ConversionTestBundle {}
+
+@Test func conversionProcessExitsWithoutOpeningTheApp() async throws {
+  let products = Bundle(for: ConversionTestBundle.self).bundleURL.deletingLastPathComponent()
+  for (arguments, expectedCode, expectedOutput) in [
+    (["html", "A & B"], Int32(0), "A &amp; B\n"),
+    (["bytes", "--decode", "GG"], 1, ""),
+    (["unknown"], 2, ""),
+  ] {
+    let process = Process()
+    let output = Pipe()
+    let errors = Pipe()
+    process.executableURL = products.appendingPathComponent("Schnaps")
+    process.arguments = ["--convert"] + arguments
+    process.standardInput = FileHandle.nullDevice
+    process.standardOutput = output
+    process.standardError = errors
+    try process.run()
+    defer { if process.isRunning { process.terminate() } }
+    for _ in 0..<250 where process.isRunning { try await Task.sleep(for: .milliseconds(20)) }
+    try #require(!process.isRunning)
+    #expect(process.terminationReason == .exit)
+    #expect(process.terminationStatus == expectedCode)
+    let stdout = output.fileHandleForReading.readDataToEndOfFile()
+    let stderr = errors.fileHandleForReading.readDataToEndOfFile()
+    #expect(String(decoding: stdout, as: UTF8.self) == expectedOutput)
+    #expect(stderr.isEmpty == (expectedCode == 0))
+  }
+}
+
+@MainActor @Test func normalizationPreservesEmojiAndPaletteInsertRestoresFont() throws {
+  let name = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let model = TextInspectorSession(defaults: defaults)
+  model.fontName = "Helvetica"
+  model.insert("éﬁ👩‍💻", font: nil)
+  #expect(model.fontName == "Helvetica")
+  // String equality alone would treat the composed and decomposed forms as equal.
+  model.decomposeNFD()
+  #expect(model.input.unicodeScalars.map(\.value) == [101, 769, 0xfb01, 0x1f469, 0x200d, 0x1f4bb])
+  model.composeNFC()
+  #expect(model.input.unicodeScalars.map(\.value) == [233, 0xfb01, 0x1f469, 0x200d, 0x1f4bb])
+  model.composeNFKC()
+  #expect(model.input == "éfi👩‍💻")
+  model.input = ""
+  let icon = try #require(UnicodeMatch.search("fa-heart", fontName: "Helvetica").first)
+  model.insert(icon.character, font: icon.fontName)
+  model.saveCharacters()
+  let reopened = TextInspectorSession(defaults: defaults)
+  let favorite = try #require(reopened.favorites.first)
+  reopened.insert(favorite, font: reopened.favoriteFonts[favorite])
+  #expect(reopened.input == icon.character && reopened.fontName == "FontAwesome")
+}

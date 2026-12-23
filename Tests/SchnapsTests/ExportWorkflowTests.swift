@@ -208,11 +208,84 @@ extension ExportWorkflowTests {
       tools.copyColor()
       #expect(board.data(forType: .png) != nil)
       tools.colorSample = InspectorColor(hex: "#FF0000")
-      tools.colorValue = "#FF0000"
       tools.saveColor()
       tools.copyColor()
       #expect(board.string(forType: .string) == "#FF0000")
       #expect(tools.swatches.last == "#FF0000")
     }
   }
+}
+
+@MainActor
+private final class MockScreenshotPasteboard: ScreenshotPasteboard {
+    var acceptsImage = false
+    var acceptsData = false
+    var encodedWrites = 0
+    func clearContents() -> Int { 0 }
+    func writeObjects(_ objects: [NSPasteboardWriting]) -> Bool {
+        acceptsImage && objects.first is NSImage
+    }
+    func setData(_ data: Data?, forType type: NSPasteboard.PasteboardType) -> Bool {
+        encodedWrites += 1
+        return acceptsData && type == .png && data?.isEmpty == false
+    }
+}
+
+extension ExportWorkflowTests {
+    @Test func rejectedClipboardWritesDoNotReportSuccessOrPlayASound() throws {
+        try withWorkspace { defaults, _ in
+            let board = MockScreenshotPasteboard()
+            let frame = try testSnapshot()
+            var sounds = [ScreenshotSound]()
+            defaults.set(true, forKey: PreferenceKey.screenshotSound)
+            defaults.set("Glass", forKey: PreferenceKey.screenshotCopySound)
+            @MainActor func export(copy: Bool) throws {
+                _ = try ScreenshotExport.export(snapshot: frame, region: CGRect(x: 10, y: 20, width: 30, height: 40),
+                    copy: copy, togglePadding: false, defaults: defaults, pasteboard: board,
+                    playSound: { sounds.append($0) })
+            }
+            for acceptsImage in [false, true] {
+                board.acceptsImage = acceptsImage
+                #expect(throws: ScreenshotExport.ExportError.clipboard) { try export(copy: true) }
+                #expect(sounds.isEmpty)
+            }
+            #expect(board.encodedWrites == 1)
+            board.acceptsData = true
+            try export(copy: true)
+            try export(copy: false)
+            #expect(sounds == [.glass, .purr])
+            #expect(board.encodedWrites == 2)
+        }
+    }
+}
+
+extension ExportWorkflowTests {
+    @Test func copyUsesLatestColorFormatAndFullPaletteSurvivesRestart() throws {
+        try withWorkspace { defaults, _ in
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            let tools = DesignTools(defaults: defaults, pasteboard: board)
+            tools.colorSample = InspectorColor(hex: "FF0000")
+            tools.colorFormat = "RGB"
+            tools.referenceFormat = "Hex"
+            tools.contrastSample = tools.colorSample
+            tools.copyColor()
+            #expect(board.string(forType: .string) == "rgb(255, 0, 0)")
+            #expect(tools.referenceColor == "#FF0000" && tools.contrast == "1.00:1")
+            tools.colorSample = nil
+            #expect(tools.colorValue == "—" && tools.referenceColor == "—" && tools.contrast == "—")
+            let complete = (0..<128).map { String(format: "#%06X", $0) }
+            tools.swatches = complete
+            tools.copyColorValue(complete[7])
+            #expect(board.string(forType: .string) == "#000007")
+            tools.colorSample = InspectorColor(hex: complete[0])
+            tools.saveColor()
+            #expect(tools.error == nil)
+            tools.colorSample = InspectorColor(hex: "FFFFFF")
+            tools.saveColor()
+            #expect(tools.error?.contains("128") == true)
+            let restored = DesignTools(defaults: defaults)
+            #expect(restored.swatches == complete)
+        }
+    }
 }

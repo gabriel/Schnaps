@@ -13,6 +13,8 @@ import Testing
     #expect(DockVisibility.policy(alwaysShow: false, windows: windows) == .accessory)
     // Promote before the window is ordered on screen so its first activation has an app menu.
     #expect(DockVisibility.policy(alwaysShow: false, windows: windows, including: settings) == .regular)
+    #expect(DockVisibility.policy(alwaysShow: false, windows: [], including: settings) == .regular)
+    #expect(DockVisibility.policy(alwaysShow: false, windows: [], including: settings, excluding: settings) == .accessory)
     settings.orderFront(nil)
     preview.orderFront(nil)
     #expect(DockVisibility.policy(alwaysShow: false, windows: windows) == .regular)

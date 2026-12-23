@@ -256,7 +256,7 @@ extension OverlayStartupTests {
         let controller = OverlayController(captureScreens: {
             defer { captures.continuation.yield(()) }
             return try await ScreenSnapshot.capture()
-        }, canCapture: { true }, exportScreenshot: { snapshot, region, copy, _ in
+        }, exportScreenshot: { snapshot, region, copy, _ in
             try exports.continuation.yield(copy && sceneIsClean(snapshot, region: region))
         })
         defer { controller.stop() }
@@ -389,5 +389,111 @@ extension OverlayStartupTests {
         #expect(attempts >= 3)
         #expect(window.measurementView.captureSnapshot?.scaleX == 2)
         #expect(controller.isActive)
+    }
+}
+
+extension OverlayStartupTests {
+    @Test func deniedExportKeepsSelectionUntilRetryAndDismissesItsMessage() async throws {
+        _ = NSApplication.shared
+        let defaults = UserDefaults.standard
+        let keys = [PreferenceKey.freezeScreen, PreferenceKey.animations]
+        let previous = keys.map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in previous { defaults.set(value, forKey: key) } }
+        defaults.set(false, forKey: PreferenceKey.freezeScreen)
+        defaults.set(true, forKey: PreferenceKey.animations)
+        let access = MockScreenAccess()
+        var writes = 0
+        let display = DesignTools.displayID(try #require(NSScreen.main))
+        let frame = try testSnapshot()
+        let controller = OverlayController(captureScreens: { [display: frame] }, canCapture: access.preflight,
+            exportScreenshot: { _, _, _, _ in writes += 1 })
+        defer { controller.stop() }
+        controller.toggle(mode: .area)
+        let window = try #require(controller.windows.first { $0.displayID == display })
+        let view = window.measurementView
+        let area = CGRect(x: 10, y: 30, width: 70, height: 80)
+        try drawArea(area, in: window)
+        for _ in 0..<100 where access.checks == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        let strip = CGRect(x: view.bounds.midX - 70, y: view.bounds.maxY - 46, width: 140, height: 22)
+        @MainActor func pixels() throws -> Data {
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: strip))
+            view.cacheDisplay(in: strip, to: bitmap)
+            return try #require(bitmap.representation(using: .png, properties: [:]))
+        }
+        let blank = try pixels()
+        try sendKey("p", code: 35, to: window)
+        for _ in 0..<100 where access.checks < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(writes == 0 && controller.isActive && view.selection == area)
+        #expect(try pixels() != blank)
+        for _ in 0..<50 {
+            try await Task.sleep(for: .milliseconds(100))
+            if try pixels() == blank { break }
+        }
+        #expect(try pixels() == blank)
+        access.allowed = true
+        try sendKey("p", code: 35, to: window)
+        for _ in 0..<100 where writes == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(writes == 1 && !controller.isActive)
+    }
+}
+
+extension OverlayStartupTests {
+    @Test func markerAndMeasurementSaveMatchingFilesFromTheSameFrame() async throws {
+        _ = NSApplication.shared
+        let defaults = UserDefaults.standard
+        let keys = [PreferenceKey.screenshotFolder, PreferenceKey.screenshotFormat, PreferenceKey.screenshotPadding,
+                    PreferenceKey.screenshotScale, PreferenceKey.screenshotSound, PreferenceKey.freezeScreen]
+        let saved = keys.map { ($0, defaults.object(forKey: $0)) }
+        let name = UUID().uuidString
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let suite = try #require(UserDefaults(suiteName: name))
+        defer {
+            for (key, value) in saved { defaults.set(value, forKey: key) }
+            try? FileManager.default.removeItem(at: folder)
+            suite.removePersistentDomain(forName: name)
+        }
+        defaults.set(folder.path, forKey: PreferenceKey.screenshotFolder)
+        defaults.set("png", forKey: PreferenceKey.screenshotFormat)
+        defaults.set(4, forKey: PreferenceKey.screenshotPadding)
+        defaults.set(false, forKey: PreferenceKey.screenshotScale)
+        defaults.set(false, forKey: PreferenceKey.screenshotSound)
+        defaults.set(true, forKey: PreferenceKey.freezeScreen)
+        let screen = try #require(NSScreen.main)
+        let display = DesignTools.displayID(screen)
+        let fixture = try testSnapshot()
+        let region = CGRect(x: 10, y: 30, width: 70, height: 80)
+        let overlay = OverlayController(captureScreens: { [display: fixture] }, canCapture: { true })
+        defer { overlay.stop() }
+        overlay.toggle(mode: .area)
+        let window = try #require(overlay.windows.first { $0.displayID == display })
+        try drawArea(region, in: window)
+        try sendKey("p", code: 35, to: window)
+        for _ in 0..<100 where overlay.isActive { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(!overlay.isActive)
+        let access = ScreenRecordingPermission(defaults: suite, preflight: { true })
+        let tools = DesignTools(defaults: suite, windowSystem: WindowSystem(permission: access))
+        let marker = DesignMarker(tool: .frames, display: display, x: region.minX, y: region.minY,
+                                  width: region.width, height: region.height)
+        tools.markers = [marker]
+        tools.selectMarker(marker.id)
+        let design = DesignToolsController(state: tools, captureScreens: { [display: fixture] })
+        defer { design.stop() }
+        tools.capture?(false)
+        func files() throws -> [URL] {
+            try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "png" }
+        }
+        for _ in 0..<100 {
+            if try files().count == 2 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let urls = try files()
+        try #require(urls.count == 2)
+        for url in urls {
+            let image = try #require(NSBitmapImageRep(data: Data(contentsOf: url)))
+            #expect(image.pixelsWide == 78 && image.pixelsHigh == 88)
+            #expect(image.colorAt(x: 5, y: 5)?.usingColorSpace(.sRGB)?.redComponent == 1)
+            #expect(image.colorAt(x: 60, y: 55)?.usingColorSpace(.sRGB)?.redComponent == 0)
+        }
     }
 }

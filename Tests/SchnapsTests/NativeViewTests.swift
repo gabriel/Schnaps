@@ -45,6 +45,9 @@ extension OverlayStartupTests {
         let updater = MockUpdater()
         let updates = UpdateSettings(updater: updater, channels: UpdateChannelSettings(defaults: defaults),
                                      supportsUpdates: true)
+        let savedErrors = ShortcutSettings.shared.registrationErrors
+        defer { ShortcutSettings.shared.registrationErrors = savedErrors }
+        ShortcutSettings.shared.registrationErrors = ["Shortcut already in use"]
         var outputs = Set<Data>()
         for pane in SettingsPane.allCases {
             let navigation = SettingsNavigation()
@@ -192,6 +195,11 @@ extension OverlayStartupTests {
                                                      manual: setting(PreferenceKey.manualScreenshotPadding))
         reopened.wrappedValue = false
         #expect(saved.wrappedValue == 27)
+        var opacity = 0.0
+        let continuous = SliderValueInput(title: "Opacity", value: Binding(
+            get: { opacity }, set: { opacity = $0 }), range: 0...1)
+        continuous.boundedValue.wrappedValue = 0.125
+        #expect(opacity == 0.125)
         let slider = SliderValueInput(title: "Padding", value: Binding(
             get: { Double(saved.wrappedValue) }, set: { saved.wrappedValue = Int($0) }), range: 0...100, step: 1)
         for (input, expected) in [(Double.nan, 27), (.infinity, 27), (4.6, 5), (-1, 0), (101, 100)] {
@@ -230,5 +238,33 @@ extension OverlayStartupTests {
         })
         let result = dialogs.screenshotFolder(current: folder.path)
         #expect(result == folder)
+    }
+}
+
+extension OverlayStartupTests {
+    @Test func settingsResyncActiveToleranceAfterStoredValuesChange() async throws {
+        let defaults = UserDefaults.standard
+        let keys = [PreferenceKey.selectedTolerance, PreferenceKey.tolerance, UpdateChannelSettings.preferenceKey]
+            + TolerancePreset.allCases.map { MeasurementPreferences.toleranceKey($0) }
+        let previous = keys.map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in previous { defaults.set(value, forKey: key) } }
+        let navigation = SettingsNavigation()
+        navigation.pane = .tolerance
+        let updates = UpdateSettings(updater: MockUpdater(), channels: UpdateChannelSettings(),
+                                     supportsUpdates: false)
+        let host = ViewHost(SettingsView(navigation: navigation, updates: updates,
+            loginItem: LoginItem(service: MockLoginService())))
+        defer { host.panel.close() }
+        _ = try await host.renderSplitView()
+        for (index, preset) in TolerancePreset.allCases.enumerated() {
+            let key = MeasurementPreferences.toleranceKey(preset)
+            defaults.set(preset.rawValue, forKey: PreferenceKey.selectedTolerance)
+            defaults.set(55 + index, forKey: key)
+            for _ in 0..<50 where defaults.integer(forKey: PreferenceKey.tolerance) != 55 + index {
+                try await Task.sleep(for: .milliseconds(10))
+                host.panel.contentView?.layoutSubtreeIfNeeded()
+            }
+            #expect(defaults.integer(forKey: PreferenceKey.tolerance) == 55 + index)
+        }
     }
 }

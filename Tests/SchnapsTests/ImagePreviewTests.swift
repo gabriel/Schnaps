@@ -230,3 +230,31 @@ extension OverlayStartupTests {
     #expect(!model.live && model.image == nil)
   }
 }
+
+extension OverlayStartupTests {
+  @Test func previewStopsWhenPermissionIsRevokedBetweenFrames() async throws {
+    let access = MockScreenAccess()
+    access.allowed = true
+    let permission = ScreenRecordingPermission(preflight: access.preflight, requestAccess: {
+      Issue.record("A live preview must not prompt for screen access")
+    })
+    let sample = try testSnapshot()
+    let preview = ImagePreview(captureWindow: { id in
+      if access.allowed { return NSImage(cgImage: sample.image, size: .zero) }
+      return try await ImagePreview.captureWindow(id, permission: permission)
+    })
+    defer { preview.setLive(false) }
+    preview.windowID = 19
+    preview.previewWindow()
+    await preview.readWindow()
+    #expect(preview.image != nil && preview.live)
+    access.allowed = false
+    await preview.readWindow()
+    #expect(!permission.granted && !preview.live && preview.image == nil)
+    #expect(preview.error?.contains("Screen Recording") == true)
+    access.allowed = true
+    preview.previewWindow()
+    await preview.readWindow()
+    #expect(preview.image != nil && preview.error == nil)
+  }
+}

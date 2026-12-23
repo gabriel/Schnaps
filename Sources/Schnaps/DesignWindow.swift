@@ -58,29 +58,35 @@ struct WindowSystem {
       "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
   }
   var resizable: (pid_t) -> [ResizableWindow]? = { pid in
-    let app = AXUIElementCreateApplication(pid)
-    var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
-      let windows = value as? [AXUIElement]
-    else { return nil }
+    accessibilityWindows(for: AXUIElementCreateApplication(pid))
+  }
+
+  static func accessibilityWindows(
+    for app: AXUIElement,
+    read: (AXUIElement, CFString) -> CFTypeRef? = { element, key in
+      var value: CFTypeRef?
+      return AXUIElementCopyAttributeValue(element, key, &value) == .success ? value : nil
+    },
+    writeSize: @escaping (AXUIElement, AXValue) -> Bool = { window, value in
+      AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value) == .success
+    }
+  ) -> [ResizableWindow]? {
+    guard let windows = read(app, kAXWindowsAttribute as CFString) as? [AXUIElement] else { return nil }
     return windows.compactMap { window in
-      var position: CFTypeRef?
-      var size: CFTypeRef?
-      guard
-        AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &position) == .success,
-        AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &size) == .success,
-        let position, let size, CFGetTypeID(position) == AXValueGetTypeID(),
-        CFGetTypeID(size) == AXValueGetTypeID()
+      guard let position = read(window, kAXPositionAttribute as CFString),
+        let size = read(window, kAXSizeAttribute as CFString),
+        CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
       else { return nil }
       var p = CGPoint.zero
       var s = CGSize.zero
       guard AXValueGetValue(unsafeDowncast(position, to: AXValue.self), .cgPoint, &p),
-        AXValueGetValue(unsafeDowncast(size, to: AXValue.self), .cgSize, &s)
+        AXValueGetValue(unsafeDowncast(size, to: AXValue.self), .cgSize, &s),
+        p.x.isFinite, p.y.isFinite, s.width.isFinite, s.height.isFinite, s.width > 0, s.height > 0
       else { return nil }
       return ResizableWindow(bounds: CGRect(origin: p, size: s)) { proposed in
         var size = proposed
         guard let value = AXValueCreate(.cgSize, &size) else { return false }
-        return AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value) == .success
+        return writeSize(window, value)
       }
     }
   }

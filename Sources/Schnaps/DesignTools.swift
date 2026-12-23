@@ -140,13 +140,18 @@ final class DesignTools: ObservableObject {
   @Published var zoom = 8.0 { didSet { redraw?() } }
   @Published var pixelGrid = true
   @Published var colorFormat = "Hex"
-  @Published var colorValue = "—"
-  @Published var referenceColor = "—"
   @Published var referenceFormat = "RGB"
+  @Published var colorSample: InspectorColor?
+  @Published var contrastSample: InspectorColor?
+  var colorValue: String { colorSample?.formatted(colorFormat) ?? "—" }
+  var referenceColor: String { colorSample?.formatted(referenceFormat) ?? "—" }
+  var contrast: String {
+    guard let colorSample, let contrastSample else { return "—" }
+    return String(format: "%.2f:1", colorSample.contrast(with: contrastSample))
+  }
   @Published var frozenLoupe: CGPoint? {
     didSet { if frozenLoupe != oldValue { redraw?() } }
   }
-  @Published var contrast = "—"
   @Published var vision: VisionSimulation = .normal { didSet { redraw?() } }
   @Published var retinaPreview = false
   @Published var swatches: [String] = [] {
@@ -193,8 +198,6 @@ final class DesignTools: ObservableObject {
   var show: ((DesignTool) -> Void)?
   var dismiss: (() -> Void)?
   var capture: ((Bool) -> Void)?
-  var colorSample: InspectorColor?
-  var contrastSample: InspectorColor?
   private let key = "designMarkers.v1"
   private let defaults: UserDefaults
   let imageFolder: URL
@@ -395,16 +398,22 @@ final class DesignTools: ObservableObject {
     loupe = false
   }
   func saveColor() {
-    guard let sample = colorSample else { return }
-    if !swatches.contains(sample.hex) {
-      swatches.append(sample.hex)
-      swatches = Array(swatches.suffix(128))
+    guard let sample = colorSample, !swatches.contains(sample.hex) else { return }
+    guard swatches.count < 128 else {
+      error = "The palette already has 128 colors. Export and clear it before saving more."
+      return
     }
+    swatches.append(sample.hex)
   }
   func copyColor() {
     guard colorSample != nil else { return }
+    copyColorValue(colorValue)
+  }
+  func copyColorValue(_ value: String) {
     pasteboard.clearContents()
-    pasteboard.setString(colorValue, forType: .string)
+    if !pasteboard.setString(value, forType: .string) {
+      error = "The color could not be copied. Try again."
+    }
   }
   func exportPalette(aco: Bool) {
     let panel = NSSavePanel()
@@ -835,14 +844,16 @@ final class DesignToolsController {
       state.error = "Allow Screen Recording in Settings → Permissions to capture a marker."
       return
     }
+    state.error = nil
+    let vision = state.vision
     Task {
       do {
         let frames = try await captureScreens()
         guard var snapshot = frames[marker.display] else {
           throw ScreenshotExport.ExportError.noCapture
         }
-        if marker.tool == .screens, state.vision != .normal {
-          let image = VisionRenderer.apply(snapshot.image, mode: state.vision)
+        if marker.tool == .screens, vision != .normal {
+          let image = VisionRenderer.apply(snapshot.image, mode: vision)
           if let pixels = PixelBuffer(image: image) {
             snapshot = ScreenSnapshot(
               image: image, pixels: pixels, scaleX: snapshot.scaleX, scaleY: snapshot.scaleY)
