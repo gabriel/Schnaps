@@ -82,11 +82,26 @@ enum CharacterPalette {
 @MainActor
 final class TextInspectorSession: ObservableObject {
   static let shared = TextInspectorSession()
-  @Published var input = ""
-  @Published var output = ""
-  @Published var format = TextEncodingFormat.html
-  @Published var query = ""
-  @Published var fontName = "Helvetica Neue"
+  @Published var input = "" {
+    didSet {
+      // Canonically equivalent strings can still produce different byte conversions.
+      if (generatedOutput || error != nil) && !input.utf8.elementsEqual(oldValue.utf8) {
+        invalidateConversion()
+      }
+    }
+  }
+  @Published var output = "" { didSet { generatedOutput = false } }
+  @Published var format = TextEncodingFormat.html {
+    didSet { if format != oldValue { invalidateConversion() } }
+  }
+  @Published var query = "" { didSet { updateSearch() } }
+  @Published var fontName = "Helvetica Neue" {
+    didSet { if fontName != oldValue && !query.isEmpty { updateSearch() } }
+  }
+  @Published private(set) var matches: [UnicodeMatch] = []
+  @Published private(set) var searching = false
+  private var searchTask: Task<Void, Never>?
+  private var generatedOutput = false
   @Published var fontSize = 32.0
   @Published private(set) var error: String?
   @Published private(set) var fileError: String?
@@ -105,15 +120,25 @@ final class TextInspectorSession: ObservableObject {
     favoriteFonts = defaults.dictionary(forKey: "characterPaletteFonts") as? [String: String] ?? [:]
   }
 
-  func encode() {
-    output = TextCodec.encode(input, as: format)
+  private func invalidateConversion() {
+    // The result editor can also contain the user's own text.
+    if generatedOutput { output = "" }
+    if error != nil { error = nil }
+  }
+
+  private func setResult(_ text: String) {
+    output = text
+    generatedOutput = true
     error = nil
+  }
+
+  func encode() {
+    setResult(TextCodec.encode(input, as: format))
   }
 
   func decode() {
     do {
-      output = try TextCodec.decode(input, from: format)
-      error = nil
+      setResult(try TextCodec.decode(input, from: format))
     } catch {
       output = ""
       self.error = error.localizedDescription
@@ -122,8 +147,7 @@ final class TextInspectorSession: ObservableObject {
 
   func repair() {
     if let repaired = TextCodec.repairMojibake(input) {
-      output = repaired
-      error = nil
+      setResult(repaired)
     } else {
       output = ""
       error = "No Windows-1252 / UTF-8 mismatch found."
@@ -153,6 +177,28 @@ final class TextInspectorSession: ObservableObject {
   func insert(_ character: String, font: String?) {
     input += character
     if let font { fontName = font }
+  }
+
+  private func updateSearch() {
+    searchTask?.cancel()
+    let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    matches = []
+    searching = !value.isEmpty
+    guard searching else { return }
+    // Take a snapshot at edit time so a fast sequence of keystrokes cannot
+    // leave a button for an earlier query in the list.
+    let font = fontName
+    searchTask = Task { [weak self] in
+      guard !Task.isCancelled else { return }
+      let worker = Task.detached(priority: .userInitiated) {
+        UnicodeMatch.search(value, fontName: font)
+      }
+      let result = await withTaskCancellationHandler(
+        operation: { await worker.value }, onCancel: { worker.cancel() })
+      guard !Task.isCancelled, let self else { return }
+      matches = result
+      searching = false
+    }
   }
 
   func composeNFC() { input = input.precomposedStringWithCanonicalMapping }
@@ -197,8 +243,6 @@ enum TextPane: String, CaseIterable {
 struct TextInspectorView: View {
   @State private var pane: TextPane? = .convert
   @ObservedObject private var session: TextInspectorSession
-  @State private var matches: [UnicodeMatch] = []
-  @State private var searching = false
 
   init(session: TextInspectorSession = .shared, pane: TextPane = .convert) {
     self.session = session
@@ -248,9 +292,6 @@ struct TextInspectorView: View {
         }
         .onChange(of: pane) { scroll.scrollTo("inputHeading", anchor: .top) }
       }
-      .task(id: [pane?.rawValue ?? "", session.query, session.fontName]) {
-        if pane == .unicode { await search() }
-      }
       .navigationTitle((pane ?? .convert).rawValue)
     }
     .frame(minWidth: 650, minHeight: 400)
@@ -292,12 +333,12 @@ struct TextInspectorView: View {
   private var unicodeSearch: some View {
     Section("Unicode search") {
       TextField("Search name, character, or U+code", text: $session.query)
-      if searching {
+      if session.searching {
         ProgressView().controlSize(.small).accessibilityLabel("Searching Unicode")
-      } else if !session.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && matches.isEmpty {
+      } else if !session.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && session.matches.isEmpty {
         Text("No matching characters").foregroundStyle(.secondary)
       }
-      ForEach(Array(matches.prefix(60).enumerated()), id: \.offset) { _, match in
+      ForEach(Array(session.matches.prefix(60).enumerated()), id: \.offset) { _, match in
         LabeledContent {
           Button(match.name) {
             session.insert(match.character, font: match.fontName)
@@ -402,21 +443,5 @@ struct TextInspectorView: View {
         "Advance %.2f pt · ascent %.2f · descent %.2f · leading %.2f\nCap height %.2f · x-height %.2f · CSS line-height %.2f px (first line)",
       width, ascent, descent, leading, font.capHeight, font.xHeight,
       ceil(ascent + descent + leading))
-  }
-  private func search() async {
-    let value = session.query.trimmingCharacters(in: .whitespacesAndNewlines)
-    matches = []
-    searching = false
-    guard !value.isEmpty else { return }
-    searching = true
-    let fontName = session.fontName
-    let task = Task.detached(priority: .userInitiated) {
-      UnicodeMatch.search(value, fontName: fontName)
-    }
-    let result = await withTaskCancellationHandler(
-      operation: { await task.value }, onCancel: { task.cancel() })
-    guard !Task.isCancelled else { return }
-    matches = result
-    searching = false
   }
 }

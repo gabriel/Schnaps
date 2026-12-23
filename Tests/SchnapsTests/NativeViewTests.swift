@@ -135,6 +135,25 @@ extension OverlayStartupTests {
             #expect(!outputs.contains(rendered))
         }
     }
+
+    @Test func unicodeResultsRefreshWithoutReopeningThePane() async throws {
+        let session = TextInspectorSession()
+        let host = ViewHost(TextInspectorView(session: session, pane: .unicode))
+        defer { host.panel.close() }
+        func render(_ query: String) async throws -> Data {
+            session.query = query
+            try await session.waitForSearch()
+            return try await host.renderSplitView()
+        }
+        let partial = try await render("U+260")
+        #expect(session.matches.first?.code == "U+0260")
+        let completed = try await render("U+2605")
+        #expect(session.matches.first?.character == "★")
+        #expect(partial != completed)
+        let empty = try await render("fa-no-such-icon")
+        #expect(!session.searching && session.matches.isEmpty)
+        #expect(empty != completed)
+    }
 }
 
 extension OverlayStartupTests {
@@ -173,6 +192,14 @@ extension OverlayStartupTests {
         #expect(ShortcutSettings(defaults: defaults).binding(for: .area).label == "⌘D")
         field.keyDown(with: try press(53, ""))
         #expect(closed == 2)
+        let shifted = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+            modifierFlags: [.control, .option, .shift], timestamp: 0, windowNumber: host.panel.windowNumber,
+            context: nil, characters: "(", charactersIgnoringModifiers: "(", isARepeat: false, keyCode: 25))
+        field.keyDown(with: shifted)
+        let saved = ShortcutSettings(defaults: defaults).binding(for: .area)
+        let baseKey = try #require(shifted.characters(byApplyingModifiers: []))
+        #expect(saved.label == "⌃⌥⇧" + baseKey.uppercased())
+        #expect(saved.keyCode == 25)
     }
 }
 

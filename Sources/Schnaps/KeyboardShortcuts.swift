@@ -153,8 +153,11 @@ struct ShortcutRecordingSheet: View {
                 if event.keyCode == kVK_Escape { close(); return }
                 guard !event.isARepeat else { return }
                 let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+                // charactersIgnoringModifiers still applies Shift. Display the base
+                // key from the active layout alongside the separate Shift symbol.
+                let baseKey = flags.contains(.shift) ? event.characters(byApplyingModifiers: []) : nil
                 let binding = ShortcutBinding(keyCode: UInt32(event.keyCode), modifiers: flags.rawValue,
-                                              key: event.charactersIgnoringModifiers?.lowercased() ?? "")
+                                              key: (baseKey ?? event.charactersIgnoringModifiers ?? "").lowercased())
                 if let message = settings.set(binding, for: action) { error = message } else { close() }
             }.frame(height: 1).accessibilityHidden(true)
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }

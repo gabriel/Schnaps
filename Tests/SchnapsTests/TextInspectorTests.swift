@@ -25,6 +25,58 @@ import Testing
   #expect(!icons.isEmpty)
 }
 
+extension TextInspectorSession {
+  func waitForSearch() async throws {
+    for _ in 0..<200 {
+      if !searching { return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(!searching)
+  }
+}
+
+@MainActor @Test func unicodeSearchFollowsTheLastKeystrokeAndFont() async throws {
+  let session = TextInspectorSession()
+  func firstMatch() async throws -> UnicodeMatch {
+    try await session.waitForSearch()
+    return try #require(session.matches.first)
+  }
+  session.query = "U+0260"
+  let previous = try await firstMatch()
+  #expect(previous.character == "ɠ")
+  session.query = "no matching scalar with this long name"
+  #expect(session.matches.isEmpty)
+  await Task.yield()
+  for query in ["U+", "U+2", "U+26", "U+260", "U+2605"] { session.query = query }
+  let star = try await firstMatch()
+  #expect(star.code == "U+2605" && star.character == "★")
+  session.query = "heart"
+  session.fontName = "FontAwesome"
+  let icon = try await firstMatch()
+  #expect(icon.fontName == "FontAwesome")
+  session.query = "another long query"
+  session.query = "  "
+  await Task.yield()
+  #expect(!session.searching && session.matches.isEmpty)
+}
+
+@MainActor @Test func conversionInvalidationPreservesManualResultEdits() {
+  let session = TextInspectorSession()
+  session.input = "é"
+  session.encode()
+  session.decomposeNFD()
+  #expect(session.output.isEmpty)
+  session.encode()
+  session.format = .bytes
+  #expect(session.output.isEmpty)
+  session.encode()
+  session.output += " custom edit"
+  let edited = session.output
+  session.input = "another input"
+  session.format = .html
+  #expect(session.output == edited)
+}
+
 @Test func fullCharacterPaletteOnlyStoresFontsForSavedCharacters() {
   var favorites = [String]()
   var fonts = ["unused": "Helvetica"]
@@ -83,11 +135,14 @@ import Testing
     #expect(session.fileError != nil && session.input == "Keep")
   }
   try Data("Hi &".utf8).write(to: file)
+  session.repair()
+  #expect(session.error != nil)
   session.openTextFile()
-  #expect(session.input == "Hi &" && session.fileError == nil)
+  #expect(session.input == "Hi &" && session.fileError == nil && session.error == nil)
   session.encode()
   #expect(session.output == "Hi &amp;")
   session.input = session.output
+  #expect(session.output.isEmpty && session.input == "Hi &amp;")
   session.decode()
   session.copyResult()
   #expect(board.string(forType: .string) == "Hi &")
