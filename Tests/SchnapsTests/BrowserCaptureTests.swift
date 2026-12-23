@@ -36,6 +36,12 @@ extension OverlayStartupTests {
     }
     try #require(model.canExport)
     let view = model.webView
+    // macOS can reserve a scrollbar gutter inside the 320 pt viewport. Both
+    // exports should match the rendered color bands, excluding that gutter.
+    #expect(view.bounds.width == 320)
+    let bandWidth = try await view.evaluateJavaScript("document.querySelector('div').offsetWidth")
+    let contentWidth = try #require(bandWidth as? Int)
+    #expect(contentWidth > 0 && contentWidth <= 320)
     _ = try await view.evaluateJavaScript("scrollTo({top:100,behavior:'instant'})")
     func export(png: Bool, to url: URL?) async throws {
       destination = url
@@ -48,7 +54,7 @@ extension OverlayStartupTests {
     try await export(png: true, to: pngURL)
     let png = try Data(contentsOf: pngURL)
     let bitmap = try #require(NSBitmapImageRep(data: png))
-    #expect(bitmap.pixelsWide == 320)
+    #expect(bitmap.pixelsWide == contentWidth)
     #expect(bitmap.pixelsHigh == 530)
     // Compare color bands with room for display profile conversion.
     for (y, expected) in [(10, NSColor.black), (100, .red), (210, .green), (405, .blue), (529, .blue)] {
@@ -67,7 +73,7 @@ extension OverlayStartupTests {
     let provider = try #require(CGDataProvider(data: pdf as CFData))
     let document = try #require(CGPDFDocument(provider))
     let page = try #require(document.page(at: 1))
-    #expect(page.getBoxRect(.mediaBox).size == CGSize(width: 320, height: 530))
+    #expect(page.getBoxRect(.mediaBox).size == CGSize(width: contentWidth, height: 530))
     try await export(png: false, to: nil)
     #expect(names == ["Schnaps Page.png", "Schnaps Page.pdf", "Schnaps Page.pdf"])
     #expect(model.error == nil)
