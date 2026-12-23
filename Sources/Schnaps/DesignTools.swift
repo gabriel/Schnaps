@@ -415,12 +415,21 @@ final class DesignTools: ObservableObject {
       error = "The color could not be copied. Try again."
     }
   }
+  private func performFileAction(_ action: () throws -> Void) {
+    do {
+      try action()
+      error = nil
+    } catch {
+      self.error = error.localizedDescription
+    }
+  }
+
   func exportPalette(aco: Bool) {
     let panel = NSSavePanel()
     panel.allowedContentTypes = aco ? [UTType(filenameExtension: "aco") ?? .data] : [.json]
     panel.nameFieldStringValue = "Schnaps Colors." + (aco ? "aco" : "json")
     guard let url = dialogs.choose(panel) else { return }
-    do { try writePalette(to: url, aco: aco) } catch { self.error = error.localizedDescription }
+    performFileAction { try writePalette(to: url, aco: aco) }
   }
   func writePalette(to url: URL, aco: Bool) throws {
     let data =
@@ -441,7 +450,7 @@ final class DesignTools: ObservableObject {
     let panel = NSOpenPanel()
     panel.allowsMultipleSelection = false
     guard let url = dialogs.choose(panel) else { return }
-    do { try readPalette(from: url) } catch { self.error = error.localizedDescription }
+    performFileAction { try readPalette(from: url) }
   }
   func readPalette(from url: URL) throws {
     let data = try FileDialogs.readSmallFile(url)
@@ -464,7 +473,7 @@ final class DesignTools: ObservableObject {
     panel.allowedContentTypes = [.json]
     panel.nameFieldStringValue = "Schnaps Layout.json"
     guard let url = dialogs.choose(panel) else { return }
-    do { try writeLayout(to: url) } catch { self.error = error.localizedDescription }
+    performFileAction { try writeLayout(to: url) }
   }
   func writeLayout(to url: URL) throws {
     try JSONEncoder().encode(markers).write(to: url, options: .atomic)
@@ -474,7 +483,7 @@ final class DesignTools: ObservableObject {
     panel.allowedContentTypes = [.json]
     panel.allowsMultipleSelection = false
     guard let url = dialogs.choose(panel) else { return }
-    do { try readLayout(from: url) } catch { self.error = error.localizedDescription }
+    performFileAction { try readLayout(from: url) }
   }
   func readLayout(from url: URL) throws {
     let data = try FileDialogs.readSmallFile(url)

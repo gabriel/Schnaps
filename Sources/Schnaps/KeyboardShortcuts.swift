@@ -105,7 +105,7 @@ final class ShortcutSettings: ObservableObject {
 }
 
 struct ShortcutEditor: View {
-    @ObservedObject private var settings = ShortcutSettings.shared
+    @ObservedObject var settings = ShortcutSettings.shared
     @State private var recording: ShortcutAction?
     var body: some View {
         Section {

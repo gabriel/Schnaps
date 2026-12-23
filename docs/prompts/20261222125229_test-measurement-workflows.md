@@ -51,3 +51,11 @@ Monitor PR #139 again after the remaining coverage audit and mock-driven fixes. 
 ## Delegated follow-up
 
 Monitor PR #139 again after the hands-on restart checks and fixes. Verify both macOS jobs on the latest head. Diagnose and fix failures caused by this change, test, commit and push fixes, then monitor again until green. Leave the PR open and report the verified SHA and results or a concrete blocker. This prompt is already logged.
+
+## Follow-up request
+
+> Can you turn as many of those 138 manually tested lines into automated tests as possible? Also investigate the toolbar position persistence across restarts and fix any more bugs you find.
+
+## Delegated follow-up
+
+Monitor PR #139 again after automating the native control workflows and fixing toolbar dragging and file retries. Verify both macOS jobs on the latest head. Diagnose and fix failures caused by this change, test, commit and push fixes, then monitor again until green. Leave the PR open and report the verified SHA and results or a concrete blocker. This prompt is already logged.

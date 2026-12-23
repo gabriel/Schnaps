@@ -2,9 +2,9 @@ import AppKit
 
 @MainActor
 enum AppBranding {
-    static func icon(dark: Bool) -> NSImage? {
+    static func icon(dark: Bool, in bundle: Bundle = .main) -> NSImage? {
         let name = dark ? "Schnaps-Mark-Dark" : "Schnaps-Mark"
-        guard let url = Bundle.main.url(forResource: name, withExtension: "icns") else { return nil }
+        guard let url = bundle.url(forResource: name, withExtension: "icns") else { return nil }
         return NSImage(contentsOf: url)
     }
 
@@ -19,9 +19,9 @@ enum AppBranding {
         }
     }
 
-    private static func updateDockIcon() {
+    static func updateDockIcon(in bundle: Bundle = .main) {
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        guard let dockIcon = icon(dark: dark) else { return }
+        guard let dockIcon = icon(dark: dark, in: bundle) else { return }
         NSApp.applicationIconImage = dockIcon
     }
 }

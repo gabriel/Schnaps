@@ -85,10 +85,18 @@ struct SettingsView: View {
     @ObservedObject var navigation: SettingsNavigation
     @ObservedObject var updates: UpdateSettings
     @StateObject private var loginItem: LoginItem
+    private let bundle: Bundle
+    private let dialogs: FileDialogs
+    private let previewSound: (ScreenshotSound) -> Void
 
     init(navigation: SettingsNavigation, updates: UpdateSettings,
          loginItem: @autoclosure @escaping () -> LoginItem = LoginItem(),
-         recordingPermission: ScreenRecordingPermission = .shared) {
+         recordingPermission: ScreenRecordingPermission = .shared,
+         bundle: Bundle = .main, dialogs: FileDialogs = FileDialogs(),
+         previewSound: @escaping (ScreenshotSound) -> Void = { $0.play() }) {
+        self.bundle = bundle
+        self.dialogs = dialogs
+        self.previewSound = previewSound
         self.navigation = navigation
         self.updates = updates
         self.recordingPermission = recordingPermission
@@ -244,7 +252,7 @@ struct SettingsView: View {
             Section {
                 LabeledContent(L("Export folder")) {
                     Button {
-                        if let url = FileDialogs().screenshotFolder(current: screenshotFolder) {
+                        if let url = dialogs.screenshotFolder(current: screenshotFolder) {
                             screenshotFolder = url.path
                         }
                     } label: {
@@ -263,7 +271,7 @@ struct SettingsView: View {
                         }
                     }
                     Button {
-                        ScreenshotSound.selected().play()
+                        previewSound(ScreenshotSound(rawValue: screenshotCopySound) ?? .pop)
                     } label: {
                         Image(systemName: "speaker.wave.2")
                     }
@@ -278,7 +286,7 @@ struct SettingsView: View {
                         }
                     }
                     Button {
-                        ScreenshotSound.selected(forCopy: false).play()
+                        previewSound(ScreenshotSound(rawValue: screenshotSaveSound) ?? .purr)
                     } label: {
                         Image(systemName: "speaker.wave.2")
                     }
@@ -462,7 +470,7 @@ struct SettingsView: View {
                 }
             } header: {
                 HStack(spacing: 12) {
-                    if let icon = AppBranding.icon(dark: colorScheme == .dark) {
+                    if let icon = AppBranding.icon(dark: colorScheme == .dark, in: bundle) {
                         Image(nsImage: icon).resizable().scaledToFit().frame(width: 48, height: 48)
                             .accessibilityHidden(true)
                     }
@@ -503,8 +511,8 @@ struct SettingsView: View {
     }
 
     private var appVersion: String {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
+        let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
         return "\(version) (\(build))"
     }
 

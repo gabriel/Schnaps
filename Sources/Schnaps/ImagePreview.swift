@@ -191,7 +191,7 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
     window?.setFrame(screen.visibleFrame.insetBy(dx: 40, dy: 40), display: true)
   }
 }
-private struct ImagePreviewView: View {
+struct ImagePreviewView: View {
   @ObservedObject var model: ImagePreview
   @ObservedObject var tools = DesignTools.shared
   var body: some View {

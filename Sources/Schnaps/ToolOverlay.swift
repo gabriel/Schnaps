@@ -150,10 +150,8 @@ final class ToolOverlayController: NSObject, NSWindowDelegate, NSPopoverDelegate
             window.setFrameAutosaveName("SchnapsCompactToolPalette")
             _ = window.setFrameUsingName("SchnapsCompactToolPalette")
             window.setContentSize(size)
-            if let visible = window.screen?.visibleFrame {
-                window.setFrameOrigin(NSPoint(
-                    x: max(visible.minX, min(window.frame.minX, visible.maxX - size.width)),
-                    y: max(visible.minY, min(window.frame.minY, visible.maxY - size.height))))
+            if let screen = window.screen ?? NSScreen.main {
+                window.place(at: window.frame.origin, on: screen)
             }
             panel = window
         }
@@ -190,13 +188,37 @@ final class ToolOverlayController: NSObject, NSWindowDelegate, NSPopoverDelegate
 private final class ToolPalettePanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    func place(at origin: NSPoint, on screen: NSScreen) {
+        let visible = screen.visibleFrame
+        setFrameOrigin(NSPoint(
+            x: max(visible.minX, min(origin.x, visible.maxX - frame.width)),
+            y: max(visible.minY, min(origin.y, visible.maxY - frame.height))))
+    }
+
     override func cancelOperation(_ sender: Any?) {
         if NSApp.currentEvent?.isARepeat != true { DesignTools.shared.dismiss?() }
     }
 }
 
 private final class PaletteDragHandle: NSImageView {
-    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+    private var grabPoint: NSPoint?
+
+    override func mouseDown(with event: NSEvent) {
+        grabPoint = event.locationInWindow
+        window?.performDrag(with: event)
+    }
+
+    // AppKit normally takes over tracking. Some input sources continue
+    // delivering drag events to the handle without moving the panel.
+    override func mouseDragged(with event: NSEvent) {
+        guard let window = window as? ToolPalettePanel, let grabPoint else { return }
+        let pointer = window.convertPoint(toScreen: event.locationInWindow)
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) else { return }
+        window.place(at: NSPoint(x: pointer.x - grabPoint.x, y: pointer.y - grabPoint.y), on: screen)
+    }
+
+    override func mouseUp(with event: NSEvent) { grabPoint = nil }
 }
 
 @MainActor

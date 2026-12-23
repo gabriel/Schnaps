@@ -7,6 +7,8 @@ import Testing
   func codes(_ query: String) -> [UInt32] {
     UnicodeMatch.search(query, fontName: "Helvetica").map(\.value)
   }
+  let privateUse = UnicodeMatch.search("U+E000", fontName: "Helvetica")
+  #expect(privateUse.first?.value == 0xE000 && privateUse.first?.name == "Unnamed")
   #expect(codes("U+1F680") == [0x1F680])
   #expect(codes("U+D7FF..U+E000") == [0xD7FF, 0xE000])
   #expect(codes("U+0000..U+10FFFF").count == 200)

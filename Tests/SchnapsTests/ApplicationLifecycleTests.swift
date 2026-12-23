@@ -201,7 +201,7 @@ extension OverlayStartupTests {
         try run("Image & Window Preview…", in: designMenu)
         ImagePreview.shared.moveToDisplay()
         let system = WindowSystem()
-        let browserWindow = try #require(app.windows.first { $0.identifier == BrowserPreview.windowIdentifier })
+        let browserWindow = try #require(app.windows.first { $0.isVisible && $0.identifier == BrowserPreview.windowIdentifier })
         let browserID = UInt32(browserWindow.windowNumber)
         browserWindow.display()
         for _ in 0..<60 where system.onScreen()[browserID] == nil {

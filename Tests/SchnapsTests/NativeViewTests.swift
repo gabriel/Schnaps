@@ -7,7 +7,7 @@ import Testing
 /// Render in an offscreen panel. Compare panes in the same run instead of
 /// keeping reference images tied to a particular version of macOS.
 @MainActor
-private final class ViewHost {
+final class ViewHost {
     let panel: NSPanel
     init<V: View>(_ view: V, width: CGFloat = 900, height: CGFloat = 1300) {
         _ = NSApplication.shared
@@ -293,5 +293,47 @@ extension OverlayStartupTests {
             }
             #expect(defaults.integer(forKey: PreferenceKey.tolerance) == 55 + index)
         }
+    }
+}
+
+extension OverlayStartupTests {
+    @Test func packagedIconsFontAndAboutPane() async throws {
+        _ = NSApplication.shared
+        // SwiftPM's test host has no app resources. Use the same files as build-app.swift.
+        let assets = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Assets")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".bundle")
+        let resources = directory.appendingPathComponent("Contents/Resources")
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for path in ["Compiled/Schnaps-Mark.icns", "Compiled/Schnaps-Mark-Dark.icns", "Fonts/FontAwesome.otf"] {
+            let source = assets.appendingPathComponent(path)
+            try FileManager.default.copyItem(at: source, to: resources.appendingPathComponent(source.lastPathComponent))
+        }
+        let bundle = try #require(Bundle(url: directory))
+        let font = try #require(bundle.url(forResource: "FontAwesome", withExtension: "otf"))
+        let installed = AppFonts.install(in: bundle)
+        defer { if installed { CTFontManagerUnregisterFontsForURL(font as CFURL, .process, nil) } }
+        #expect(NSFont(name: "FontAwesome", size: 14) != nil)
+        let oldIcon = NSApp.applicationIconImage
+        defer { NSApp.applicationIconImage = oldIcon }
+        let light = try #require(AppBranding.icon(dark: false, in: bundle))
+        let dark = try #require(AppBranding.icon(dark: true, in: bundle))
+        #expect(light.tiffRepresentation != dark.tiffRepresentation)
+        AppBranding.updateDockIcon(in: bundle)
+        #expect(NSApp.applicationIconImage != nil)
+
+        let navigation = SettingsNavigation()
+        navigation.pane = .about
+        let updates = UpdateSettings(updater: MockUpdater(), channels: UpdateChannelSettings(), supportsUpdates: false)
+        func render(_ bundle: Bundle) async throws -> Data {
+            let host = ViewHost(SettingsView(navigation: navigation, updates: updates,
+                                             loginItem: LoginItem(service: MockLoginService()), bundle: bundle))
+            defer { host.panel.close() }
+            return try await host.renderSplitView()
+        }
+        let withIcon = try await render(bundle)
+        let withoutIcon = try await render(.main)
+        #expect(withIcon != withoutIcon)
     }
 }
