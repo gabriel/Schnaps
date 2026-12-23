@@ -18,6 +18,13 @@ private final class ViewHost {
         panel.contentView?.layoutSubtreeIfNeeded()
     }
 
+    func renderSplitView() async throws -> Data {
+        // macOS 15 installs NavigationSplitView's columns on a later run-loop
+        // turn. Synchronous layout alone can capture an empty hosting view.
+        try await Task.sleep(for: .milliseconds(100))
+        return try render()
+    }
+
     func render() throws -> Data {
         let view = try #require(panel.contentView)
         view.layoutSubtreeIfNeeded()
@@ -28,7 +35,7 @@ private final class ViewHost {
 }
 
 extension OverlayStartupTests {
-    @Test func settingsPanesShowTheirControls() throws {
+    @Test func settingsPanesShowTheirControls() async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -50,7 +57,7 @@ extension OverlayStartupTests {
                 service.status = .enabled
                 NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
             }
-            let rendered = try host.render()
+            let rendered = try await host.renderSplitView()
             outputs.insert(rendered)
         }
         #expect(outputs.count == SettingsPane.allCases.count)
@@ -59,12 +66,12 @@ extension OverlayStartupTests {
         updates.channel = .beta
         let beta = ViewHost(SettingsView(navigation: navigation, updates: updates))
         defer { beta.panel.close() }
-        let betaImage = try beta.render()
+        let betaImage = try await beta.renderSplitView()
         let disabled = UpdateSettings(updater: updater, channels: UpdateChannelSettings(defaults: defaults),
                                       supportsUpdates: false)
         let debug = ViewHost(SettingsView(navigation: navigation, updates: disabled))
         defer { debug.panel.close() }
-        let debugImage = try debug.render()
+        let debugImage = try await debug.renderSplitView()
         #expect(betaImage != debugImage)
     }
 
@@ -111,10 +118,7 @@ extension OverlayStartupTests {
         for pane in TextPane.allCases {
             let host = ViewHost(TextInspectorView(session: session, pane: pane))
             defer { host.panel.close() }
-            if pane == .unicode {
-                try await Task.sleep(for: .milliseconds(100))
-            }
-            outputs.insert(try host.render())
+            outputs.insert(try await host.renderSplitView())
             #expect(session.input == "Aé👩🏽‍💻")
         }
         #expect(outputs.count == TextPane.allCases.count)
@@ -124,7 +128,7 @@ extension OverlayStartupTests {
         for pane in [TextPane.palette, .characters] {
             let empty = ViewHost(TextInspectorView(session: session, pane: pane))
             defer { empty.panel.close() }
-            let rendered = try empty.render()
+            let rendered = try await empty.renderSplitView()
             #expect(!outputs.contains(rendered))
         }
     }
