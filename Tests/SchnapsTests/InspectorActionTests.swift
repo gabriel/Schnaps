@@ -49,16 +49,21 @@ private struct Controls {
         return matches
     }
 
-    func element(_ name: String, role: NSAccessibility.Role? = nil) async throws -> AnyObject {
+    func element(_ name: String, role: NSAccessibility.Role? = nil, requireEnabled: Bool = false) async throws -> AnyObject {
+        // SwiftUI can publish a model change before updating a button's
+        // enabled state. Re-read the node rather than retrying an action.
+        func match() -> AnyObject? {
+            elements(role: role, name: name).first { !requireEnabled || $0.isAccessibilityEnabled?() != false }
+        }
         for _ in 0..<100 {
-            if let match = elements(role: role, name: name).first { return match }
+            if let control = match() { return control }
             try await Task.sleep(for: .milliseconds(10))
         }
-        return try #require(elements(role: role, name: name).first, "Missing control: \(name)")
+        return try #require(match(), "Missing or disabled control: \(name)")
     }
 
     func press(_ name: String) async throws {
-        let control = try await element(name)
+        let control = try await element(name, requireEnabled: true)
         try #require(control.accessibilityPerformPress?() == true, "Could not press \(name)")
         await Task.yield()
     }
