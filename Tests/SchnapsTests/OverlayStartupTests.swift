@@ -3,6 +3,11 @@ import MeasurementCore
 import Testing
 @testable import Schnaps
 
+enum TestSession {
+    static let screenCapture = ProcessInfo.processInfo.environment["SCHNAPS_TEST_WINDOW_SERVER"] == "1"
+    static let visibleWindows = screenCapture || ProcessInfo.processInfo.environment["SCHNAPS_TEST_UI"] == "1"
+}
+
 @MainActor
 func testSnapshot(scale: CGFloat = 1) throws -> ScreenSnapshot {
     let context = try #require(CGContext(data: nil, width: 200, height: 200, bitsPerComponent: 8,

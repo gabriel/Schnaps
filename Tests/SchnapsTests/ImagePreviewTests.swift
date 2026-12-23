@@ -143,7 +143,7 @@ struct ImagePreviewTests {
 }
 
 extension OverlayStartupTests {
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["SCHNAPS_TEST_WINDOW_SERVER"] == "1"),
+  @Test(.enabled(if: TestSession.screenCapture),
         .timeLimit(.minutes(1)))
   func windowServerPreviewTracksWindowContentAndClosure() async throws {
     _ = NSApplication.shared
@@ -192,7 +192,7 @@ extension OverlayStartupTests {
 }
 
 extension OverlayStartupTests {
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["SCHNAPS_TEST_WINDOW_SERVER"] == "1"),
+  @Test(.enabled(if: TestSession.visibleWindows),
         .timeLimit(.minutes(1)))
   func visiblePreviewPollsOnlyTheChosenSourceAndStopsWhenClosed() async throws {
     _ = NSApplication.shared

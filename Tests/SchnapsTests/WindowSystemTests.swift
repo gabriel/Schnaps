@@ -114,7 +114,7 @@ extension OverlayStartupTests {
         #expect(tools.error == nil)
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["SCHNAPS_TEST_WINDOW_SERVER"] == "1"),
+    @Test(.enabled(if: TestSession.visibleWindows),
           .timeLimit(.minutes(1)))
     func designControllerHandlesDeniedCaptureMissingScreenAndRecovery() async throws {
         _ = NSApplication.shared

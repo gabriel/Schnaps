@@ -5,7 +5,7 @@ import Testing
 @testable import Schnaps
 
 extension OverlayStartupTests {
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["SCHNAPS_TEST_WINDOW_SERVER"] == "1"),
+    @Test(.enabled(if: TestSession.visibleWindows),
           .timeLimit(.minutes(1)))
     func launchMenusShortcutConflictsAndPermissionFallback() async throws {
         let app = NSApplication.shared
@@ -186,13 +186,15 @@ extension OverlayStartupTests {
             try await Task.sleep(for: .milliseconds(25))
         }
         #expect(system.onScreen()[browserID]?.pid == ProcessInfo.processInfo.processIdentifier)
-        try #require(CGPreflightScreenCaptureAccess())
-        var available = try await system.shareable()
-        for _ in 0..<10 where !available.contains(where: { $0.id == browserID }) {
-            try await Task.sleep(for: .milliseconds(100))
-            available = try await system.shareable()
+        if TestSession.screenCapture {
+            try #require(CGPreflightScreenCaptureAccess())
+            var available = try await system.shareable()
+            for _ in 0..<10 where !available.contains(where: { $0.id == browserID }) {
+                try await Task.sleep(for: .milliseconds(100))
+                available = try await system.shareable()
+            }
+            #expect(available.contains { $0.id == browserID })
         }
-        #expect(available.contains { $0.id == browserID })
         try run("About Schnaps", in: app.mainMenu?.items.first?.submenu)
         #expect(delegate.applicationShouldHandleReopen(app, hasVisibleWindows: false))
         #expect(delegate.applicationShouldTerminate(app) == .terminateNow)

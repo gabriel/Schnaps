@@ -217,7 +217,7 @@ extension OverlayStartupTests {
         #expect(overlay.isActive == !switchTools)
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["SCHNAPS_TEST_WINDOW_SERVER"] == "1"),
+    @Test(.enabled(if: TestSession.screenCapture),
           .timeLimit(.minutes(1)))
     func windowServerCopyStressKeepsOldRulerPixelsOffTheDisplayAndOutOfTheExport() async throws {
         _ = NSApplication.shared
