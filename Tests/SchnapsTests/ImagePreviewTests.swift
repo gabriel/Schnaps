@@ -141,3 +141,52 @@ struct ImagePreviewTests {
     #expect(model.error == nil)
   }
 }
+
+extension OverlayStartupTests {
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["SCHNAPS_TEST_WINDOW_SERVER"] == "1"),
+        .timeLimit(.minutes(1)))
+  func windowServerPreviewTracksWindowContentAndClosure() async throws {
+    _ = NSApplication.shared
+    try #require(CGPreflightScreenCaptureAccess())
+    let preview = ImagePreview()
+    defer { preview.setLive(false) }
+    let panel = NSPanel(contentRect: CGRect(x: 60, y: 60, width: 160, height: 100),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    panel.isReleasedWhenClosed = false
+    panel.hasShadow = false
+    panel.backgroundColor = .green
+    panel.orderFrontRegardless()
+    defer { if panel.isVisible { panel.close() } }
+    preview.windowID = UInt32(panel.windowNumber)
+    preview.previewWindow()
+    for green in [true, false] {
+      panel.backgroundColor = green ? .green : .red
+      panel.display()
+      var matched = false
+      for _ in 0..<10 {
+        try await Task.sleep(for: .milliseconds(100))
+        await preview.readWindow()
+        if let image = preview.image?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+           let pixel = NSBitmapImageRep(cgImage: image).colorAt(x: image.width / 2, y: image.height / 2)?
+             .usingColorSpace(.sRGB) {
+          let difference = pixel.greenComponent - pixel.redComponent
+          if green ? difference > 0.5 : difference < -0.5 {
+            matched = true
+            break
+          }
+        }
+      }
+      #expect(matched)
+      #expect(preview.error == nil)
+      #expect(preview.live)
+    }
+    panel.close()
+    for _ in 0..<10 where preview.live {
+      try await Task.sleep(for: .milliseconds(100))
+      await preview.readWindow()
+    }
+    #expect(preview.image == nil)
+    #expect(preview.error != nil)
+    #expect(!preview.live)
+  }
+}

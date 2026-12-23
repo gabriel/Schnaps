@@ -63,20 +63,27 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
     panel.allowedContentTypes = [.image, .pdf]
     panel.allowsMultipleSelection = false
     if panel.runModal() == .OK, let url = panel.url {
-      file = url
-      fileDate = nil
-      source = .file
-      readFile()
-      setLive(true)
+      openFile(url)
     }
   }
-  private func readFile() {
-    guard let file else { return }
+  func openFile(_ url: URL) {
+    file = url
+    fileDate = nil
+    source = .file
+    readFile()
+    setLive(true)
+  }
+  func readFile() {
+    guard var file else { return }
+    // A URL from the open panel can retain the previous file's resource values.
+    file.removeAllCachedResourceValues()
     guard
       let properties = try? file.resourceValues(forKeys: [
         .fileSizeKey, .contentModificationDateKey,
       ]), (properties.fileSize ?? 0) <= 64_000_000
     else {
+      image = nil
+      fileDate = nil
       error = "Choose an image or PDF up to 64 MB."
       return
     }
@@ -133,6 +140,7 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
       error = nil
     } catch {
       guard !Task.isCancelled, generation == token else { return }
+      image = nil
       self.error = error.localizedDescription
       setLive(false)
     }
@@ -142,8 +150,9 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
     guard ScreenRecordingPermission.shared.granted else {
       throw PreviewError.permissionDenied
     }
+    // Match the window picker. WindowServer can retain a closed window's last frame.
     let content = try await SCShareableContent.excludingDesktopWindows(
-      true, onScreenWindowsOnly: false)
+      true, onScreenWindowsOnly: true)
     try Task.checkCancellation()
     guard let source = content.windows.first(where: { $0.windowID == windowID }) else {
       throw PreviewError.windowClosed
@@ -164,7 +173,7 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
       case .permissionDenied:
         "Allow Screen Recording in Settings → Permissions to preview a window."
       case .windowClosed:
-        "The selected window has closed."
+        "The selected window is no longer on screen."
       }
     }
   }

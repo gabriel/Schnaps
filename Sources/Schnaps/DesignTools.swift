@@ -205,9 +205,13 @@ final class DesignTools: ObservableObject {
     rehomeMissingDisplays()
   }
   func rehomeMissingDisplays() {
-    guard let main = NSScreen.main else { return }
+    let result = rehomed(markers)
+    if result != markers { markers = result }
+  }
+  private func rehomed(_ items: [DesignMarker]) -> [DesignMarker] {
+    guard let main = NSScreen.main else { return items }
     let ids = Set(NSScreen.screens.map { Self.displayID($0) })
-    let result = markers.map { marker in
+    return items.map { marker in
       guard !ids.contains(marker.display) else { return marker }
       var marker = marker
       marker.display = Self.displayID(main)
@@ -215,7 +219,6 @@ final class DesignTools: ObservableObject {
       marker.y = min(max(0, marker.y), max(0, main.frame.height - min(40, marker.height)))
       return marker
     }
-    if result != markers { markers = result }
   }
   var selected: DesignMarker? { markers.first { $0.id == selectedID } }
   func selectMarker(_ id: UUID?) {
@@ -377,15 +380,15 @@ final class DesignTools: ObservableObject {
   func exportPalette(aco: Bool) {
     let panel = NSSavePanel()
     panel.nameFieldStringValue = "Schnaps Colors." + (aco ? "aco" : "json")
-    if panel.runModal() == .OK, let url = panel.url {
-      do {
-        let data =
-          aco
-          ? ColorPalette.aco(swatches.compactMap(InspectorColor.init(hex:)))
-          : try JSONEncoder().encode(swatches)
-        try data.write(to: url, options: .atomic)
-      } catch { self.error = error.localizedDescription }
-    }
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    do { try writePalette(to: url, aco: aco) } catch { self.error = error.localizedDescription }
+  }
+  func writePalette(to url: URL, aco: Bool) throws {
+    let data =
+      aco
+      ? ColorPalette.aco(swatches.compactMap(InspectorColor.init(hex:)))
+      : try JSONEncoder().encode(swatches)
+    try data.write(to: url, options: .atomic)
   }
   func clearPalette() {
     let alert = NSAlert()
@@ -399,54 +402,59 @@ final class DesignTools: ObservableObject {
     let panel = NSOpenPanel()
     panel.allowsMultipleSelection = false
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    do {
-      let data = try Data(contentsOf: url)
-      guard data.count <= 1_000_000 else { throw CocoaError(.fileReadTooLarge) }
-      let values =
-        try url.pathExtension.lowercased() == "aco"
-        ? ColorPalette.readACO(data).map(\.hex) : JSONDecoder().decode([String].self, from: data)
-      let valid = values.compactMap(InspectorColor.init(hex:)).map(\.hex)
-      guard valid.count == values.count else {
-        throw TextCodecError.invalid("Palette must contain six-digit RGB hex colors.")
-      }
-      swatches = Array(Set(swatches + valid).sorted().prefix(128))
-    } catch { self.error = error.localizedDescription }
+    do { try readPalette(from: url) } catch { self.error = error.localizedDescription }
+  }
+  func readPalette(from url: URL) throws {
+    let data = try Data(contentsOf: url)
+    guard data.count <= 1_000_000 else { throw CocoaError(.fileReadTooLarge) }
+    let values =
+      try url.pathExtension.lowercased() == "aco"
+      ? ColorPalette.readACO(data).map(\.hex) : JSONDecoder().decode([String].self, from: data)
+    let valid = values.compactMap(InspectorColor.init(hex:)).map(\.hex)
+    guard valid.count == values.count else {
+      throw TextCodecError.invalid("Palette must contain six-digit RGB hex colors.")
+    }
+    var seen = Set(swatches)
+    let additions = valid.filter { seen.insert($0).inserted }
+    guard swatches.count + additions.count <= 128 else {
+      throw TextCodecError.invalid("Import would exceed 128 colors. Export and clear the saved palette first.")
+    }
+    swatches.append(contentsOf: additions)
   }
   func exportLayout() {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [.json]
     panel.nameFieldStringValue = "Schnaps Layout.json"
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    do { try JSONEncoder().encode(markers).write(to: url, options: .atomic) } catch {
-      self.error = error.localizedDescription
-    }
+    do { try writeLayout(to: url) } catch { self.error = error.localizedDescription }
+  }
+  func writeLayout(to url: URL) throws {
+    try JSONEncoder().encode(markers).write(to: url, options: .atomic)
   }
   func importLayout() {
     let panel = NSOpenPanel()
     panel.allowedContentTypes = [.json]
     panel.allowsMultipleSelection = false
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    do {
-      let data = try Data(contentsOf: url)
-      guard data.count <= 1_000_000 else { throw CocoaError(.fileReadTooLarge) }
-      let decoded = try JSONDecoder().decode([DesignMarker].self, from: data)
-      guard decoded.count <= 100 else { throw CocoaError(.fileReadCorruptFile) }
-      markers = decoded.map {
-        var item = $0
-        item.id = UUID()
-        item.validate()
-        if !NSScreen.screens.contains(where: { Self.displayID($0) == item.display }),
-          let main = NSScreen.main
-        {
-          item.display = Self.displayID(main)
-        }
-        item.imageName = nil
-        item.attachedWindow = nil
-        return item
-      }
-      selectMarker(markers.first?.id)
-      visible = true
-    } catch { self.error = error.localizedDescription }
+    do { try readLayout(from: url) } catch { self.error = error.localizedDescription }
+  }
+  func readLayout(from url: URL) throws {
+    let data = try Data(contentsOf: url)
+    guard data.count <= 1_000_000 else { throw CocoaError(.fileReadTooLarge) }
+    let decoded = try JSONDecoder().decode([DesignMarker].self, from: data)
+    guard decoded.count <= 100, decoded.filter({ $0.tool == .ruler }).count <= 2,
+      !decoded.contains(where: { $0.tool == .loupe || $0.tool == .crosshair })
+    else { throw CocoaError(.fileReadCorruptFile) }
+    markers = rehomed(decoded.map {
+      var item = $0
+      item.id = UUID()
+      item.validate()
+      item.imageName = nil
+      item.attachedWindow = nil
+      return item
+    })
+    selectMarker(markers.first(where: \.isVisible)?.id ?? markers.first?.id)
+    visible = true
   }
   static func displayID(_ screen: NSScreen) -> UInt32 {
     (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value

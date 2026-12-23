@@ -66,13 +66,17 @@ enum ScreenshotExport {
         else { throw ExportError.encoding }
         return data
     }
-    static func export(snapshot: ScreenSnapshot, region: CGRect, copy: Bool, togglePadding: Bool) throws -> URL? {
-        let d = UserDefaults.standard
+    static func export(
+        snapshot: ScreenSnapshot, region: CGRect, copy: Bool, togglePadding: Bool,
+        defaults d: UserDefaults = .standard, pasteboard: NSPasteboard = .general
+    ) throws -> URL? {
         let format = d.string(forKey: PreferenceKey.screenshotFormat) == "jpg" ? "jpg" : "png"
-        let image = try image(snapshot: snapshot, region: region, togglePadding: togglePadding)
+        let image = try image(
+            snapshot: snapshot, region: region, togglePadding: togglePadding,
+            padding: d.integer(forKey: PreferenceKey.screenshotPadding),
+            scaleTo1x: d.bool(forKey: PreferenceKey.screenshotScale))
         let data = try encoded(image, format: format)
         if copy {
-            let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
             pasteboard.writeObjects([NSImage(cgImage: image, size: .zero)])
             pasteboard.setData(

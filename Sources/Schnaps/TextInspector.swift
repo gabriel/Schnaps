@@ -4,13 +4,79 @@ import MeasurementCore
 import SettingsUI
 import SwiftUI
 
-private struct UnicodeMatch: Identifiable, Sendable {
+struct UnicodeMatch: Sendable {
   let value: UInt32
   let name: String
   var fontName: String? = nil
-  var id: UInt32 { value }
   var character: String { Unicode.Scalar(value).map(String.init) ?? "" }
   var code: String { String(format: "U+%04X", value) }
+
+  static func search(_ value: String, fontName: String) -> [UnicodeMatch] {
+    let normalized = value.lowercased()
+    let awesome = fontName == "FontAwesome" || normalized.hasPrefix("fa-")
+    let range = value.uppercased().replacingOccurrences(of: "U+", with: "").components(
+      separatedBy: "..")
+    if range.count == 2, let first = UInt32(range[0], radix: 16),
+      let last = UInt32(range[1], radix: 16), first <= last, last <= 0x10ffff
+    {
+      return Array(
+        (first...last).lazy.compactMap { code in
+          Unicode.Scalar(code).map {
+            UnicodeMatch(value: code, name: $0.properties.name ?? "Unnamed")
+          }
+        }.prefix(200))
+    }
+    if awesome, !value.uppercased().hasPrefix("U+") {
+      let text = normalized.hasPrefix("fa-") ? String(normalized.dropFirst(3)) : normalized
+      let terms = text.split(whereSeparator: { $0 == " " || $0 == "-" })
+      var seen = Set<UInt32>()
+      let icons = FontAwesomeNames.values.sorted { $0.key < $1.key }.filter { pair in
+        terms.allSatisfy { pair.key.contains($0) }
+      }.compactMap { pair -> UnicodeMatch? in
+        guard seen.insert(pair.value).inserted else { return nil }
+        return UnicodeMatch(value: pair.value, name: "fa-" + pair.key, fontName: "FontAwesome")
+      }
+      return Array(icons.prefix(200))
+    }
+    if value.uppercased().hasPrefix("U+"), let code = UInt32(value.dropFirst(2), radix: 16),
+      let scalar = Unicode.Scalar(code)
+    {
+      return [UnicodeMatch(value: code, name: scalar.properties.name ?? "Unnamed")]
+    }
+    if value.count == 1 {
+      return value.unicodeScalars.map {
+        UnicodeMatch(value: $0.value, name: $0.properties.name ?? "Unnamed")
+      }
+    }
+    guard value.count >= 2 else { return [] }
+    let words = value.uppercased().split(separator: " ")
+    var result: [UnicodeMatch] = []
+    for code in UInt32(0)...0x10ffff {
+      if Task.isCancelled { break }
+      guard let scalar = Unicode.Scalar(code), let name = scalar.properties.name,
+        words.allSatisfy({ name.contains($0) })
+      else { continue }
+      result.append(UnicodeMatch(value: code, name: name))
+      if result.count >= 200 { break }
+    }
+    return result
+  }
+}
+
+enum CharacterPalette {
+  static func add(_ input: String, font: String, favorites: inout [String], fonts: inout [String: String]) {
+    var saved = Set(favorites)
+    fonts = fonts.filter { saved.contains($0.key) }
+    for character in input {
+      let value = String(character)
+      if !saved.contains(value) {
+        guard favorites.count < 200 else { continue }
+        favorites.append(value)
+        saved.insert(value)
+      }
+      fonts[value] = font
+    }
+  }
 }
 
 @MainActor
@@ -177,7 +243,7 @@ struct TextInspectorView: View {
       } else if !session.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && matches.isEmpty {
         Text("No matching characters").foregroundStyle(.secondary)
       }
-      ForEach(matches.prefix(60)) { match in
+      ForEach(Array(matches.prefix(60).enumerated()), id: \.offset) { _, match in
         LabeledContent {
           Button(match.name) {
             session.input += match.character
@@ -256,13 +322,9 @@ struct TextInspectorView: View {
   private var palette: some View {
     Section("Saved characters") {
       Button("Save Input to Palette") {
-        for character in session.input {
-          let value = String(character)
-          if !favorites.contains(value) { favorites.append(value) }
-          favoriteFonts[value] = session.fontName
-        }
+        CharacterPalette.add(session.input, font: session.fontName, favorites: &favorites,
+                             fonts: &favoriteFonts)
         UserDefaults.standard.set(favoriteFonts, forKey: "characterPaletteFonts")
-        favorites = Array(favorites.prefix(200))
         UserDefaults.standard.set(favorites, forKey: "characterPalette")
       }
       .disabled(session.input.isEmpty)
@@ -311,54 +373,9 @@ struct TextInspectorView: View {
     searching = false
     guard !value.isEmpty else { return }
     searching = true
-    let awesome = session.fontName == "FontAwesome" || value.lowercased().hasPrefix("fa-")
-    let task = Task.detached(priority: .userInitiated) { () -> [UnicodeMatch] in
-      let range = value.uppercased().replacingOccurrences(of: "U+", with: "").components(
-        separatedBy: "..")
-      if range.count == 2, let first = UInt32(range[0], radix: 16),
-        let last = UInt32(range[1], radix: 16), first <= last, last <= 0x10ffff
-      {
-        return Array(
-          (first...last).lazy.compactMap { code in
-            Unicode.Scalar(code).map {
-              UnicodeMatch(value: code, name: $0.properties.name ?? "Unnamed")
-            }
-          }.prefix(200))
-      }
-      if awesome, !value.uppercased().hasPrefix("U+") {
-        let text =
-          value.lowercased().hasPrefix("fa-") ? String(value.dropFirst(3)) : value.lowercased()
-        let terms = text.split(whereSeparator: { $0 == " " || $0 == "-" })
-        var seen = Set<UInt32>()
-        return FontAwesomeNames.values.sorted { $0.key < $1.key }.filter { pair in
-          terms.allSatisfy { pair.key.contains($0) }
-        }.compactMap { pair in
-          guard seen.insert(pair.value).inserted else { return nil }
-          return UnicodeMatch(value: pair.value, name: "fa-" + pair.key, fontName: "FontAwesome")
-        }
-      }
-      if value.uppercased().hasPrefix("U+"), let code = UInt32(value.dropFirst(2), radix: 16),
-        let scalar = Unicode.Scalar(code)
-      {
-        return [UnicodeMatch(value: code, name: scalar.properties.name ?? "Unnamed")]
-      }
-      if value.count == 1 {
-        return value.unicodeScalars.map {
-          UnicodeMatch(value: $0.value, name: $0.properties.name ?? "Unnamed")
-        }
-      }
-      guard value.count >= 2 else { return [] }
-      let words = value.uppercased().split(separator: " ")
-      var result: [UnicodeMatch] = []
-      for code in UInt32(0)...0x10ffff {
-        if Task.isCancelled { break }
-        guard let scalar = Unicode.Scalar(code), let name = scalar.properties.name,
-          words.allSatisfy({ name.contains($0) })
-        else { continue }
-        result.append(UnicodeMatch(value: code, name: name))
-        if result.count >= 200 { break }
-      }
-      return result
+    let fontName = session.fontName
+    let task = Task.detached(priority: .userInitiated) {
+      UnicodeMatch.search(value, fontName: fontName)
     }
     let result = await withTaskCancellationHandler(
       operation: { await task.value }, onCancel: { task.cancel() })

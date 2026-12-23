@@ -86,14 +86,7 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
     Task {
       defer { busy = false }
       do {
-        let data: Data
-        if png {
-          data = try await capturePNG()
-        } else {
-          data = try await withCheckedThrowingContinuation { continuation in
-            webView.createPDF(configuration: WKPDFConfiguration()) { continuation.resume(with: $0) }
-          }
-        }
+        let data = try await capturePage(png: png)
         let panel = NSSavePanel()
         panel.allowedContentTypes = png ? [.png] : [.pdf]
         panel.nameFieldStringValue = "Schnaps Page." + (png ? "png" : "pdf")
@@ -101,6 +94,12 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
           try data.write(to: url, options: .atomic)
         }
       } catch { self.error = error.localizedDescription }
+    }
+  }
+  func capturePage(png: Bool) async throws -> Data {
+    if png { return try await capturePNG() }
+    return try await withCheckedThrowingContinuation { continuation in
+      webView.createPDF(configuration: WKPDFConfiguration()) { continuation.resume(with: $0) }
     }
   }
   static func rasterSize(width: Double, height: Double) throws -> (Int, Int) {
@@ -155,14 +154,19 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
           }
         }
       }
-      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       return {width:document.documentElement.clientWidth,height:Math.max(document.documentElement.scrollHeight,document.body?.scrollHeight||0),viewport:innerHeight};
       """#
     let restore = #"""
       const saved=globalThis.schnapsCapture;
       if(saved) {
-        for(const [element,style] of saved.changes) { if(style===null)element.removeAttribute('style');else element.setAttribute('style',style); }
-        scrollTo(saved.x,saved.y);delete globalThis.schnapsCapture;
+        for(const [element,style] of saved.changes) {
+          if(style===null) {
+            // Synchronize WebKit's pending CSSOM mutations before removing the attribute.
+            element.getAttribute('style');
+            element.removeAttribute('style');
+          } else element.setAttribute('style',style);
+        }
+        scrollTo({left:saved.x,top:saved.y,behavior:"instant"});delete globalThis.schnapsCapture;
       }
       return {};
       """#
@@ -184,8 +188,10 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
           throw TextCodecError.invalid(
             "The page changed during capture. Try again after it finishes loading.")
         }
+        // Animation frames can pause when the preview is covered. Scroll synchronously
+        // and let takeSnapshot wait for the screen update, even on smooth-scrolling pages.
         let position = try await captureScript(
-          "scrollTo(0,y);await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));return {y:scrollY};",
+          "scrollTo({left:0,top:y,behavior:'instant'});return {y:scrollY};",
           arguments: ["y": y])
         let offset = max(0, y - (position["y"] ?? y))
         let part = min(viewport - offset, Double(height) - y)

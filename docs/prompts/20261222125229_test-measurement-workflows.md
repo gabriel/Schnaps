@@ -13,3 +13,11 @@ Monitor the PR for fix/measurement-workflows in gabriel/Schnaps from /Users/loca
 ## Delegated follow-up
 
 Monitor PR #139 again after the follow-up design tool, restart, preview and text fixes. Verify both macOS checks on the latest head, diagnose and fix failures caused by this change, run relevant tests and commit and push any fixes, then monitor again until green. Leave the PR open and report the verified SHA and results or a concrete blocker. This prompt is already logged.
+
+## Follow-up request
+
+> You absolutely tested everything? If not, please be thorough and test everything.
+
+## Delegated follow-up
+
+Monitor PR #139 again after the expanded workflow and live capture tests. Verify both macOS checks on the latest head. Diagnose and fix any failures caused by this change, test, commit and push fixes, then monitor again until green. Leave the PR open and report the verified SHA and results or a concrete blocker. This prompt is already logged.

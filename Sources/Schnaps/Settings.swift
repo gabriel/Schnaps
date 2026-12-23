@@ -34,6 +34,7 @@ enum PreferenceKey {
     static let screenshotSound = "screenshotSound"
     static let screenshotCopySound = "screenshotCopySound"
     static let screenshotSaveSound = "screenshotSaveSound"
+    static let manualScreenshotPadding = "manualScreenshotPadding"
     static let screenshotPadding = "screenshotPadding"
     static let screenshotFolder = "screenshotFolder"
     static let appearance = "appAppearance"
@@ -85,7 +86,6 @@ struct SettingsView: View {
     @ObservedObject var updates: UpdateSettings
     @StateObject private var loginItem = LoginItem()
     @State private var settingsError: String?
-    @State private var manualScreenshotPadding = 0
     @AppStorage(PreferenceKey.unit) private var unit = MeasurementUnit.points.rawValue
     @AppStorage(PreferenceKey.tolerance) private var tolerance = MeasurementPreferences.defaultTolerance.rawValue
     @AppStorage(PreferenceKey.toleranceScrollSensitivity)
@@ -111,6 +111,7 @@ struct SettingsView: View {
     @AppStorage(PreferenceKey.screenshotSound) private var screenshotSound: Bool = true
     @AppStorage(PreferenceKey.screenshotCopySound) private var screenshotCopySound = ScreenshotSound.pop.rawValue
     @AppStorage(PreferenceKey.screenshotSaveSound) private var screenshotSaveSound = ScreenshotSound.purr.rawValue
+    @AppStorage(PreferenceKey.manualScreenshotPadding) private var manualScreenshotPadding = 0
     @AppStorage(PreferenceKey.screenshotPadding) private var screenshotPadding: Int = 0
     @AppStorage(PreferenceKey.screenshotFolder) private var screenshotFolder: String = NSHomeDirectory()+"/Desktop"
     @AppStorage(PreferenceKey.appearance) private var appearance: String = "system"

@@ -55,7 +55,7 @@ Crosshair follows the pointer and shows coordinates below the intersection, meas
 
 Loupe magnifies the pointer's physical pixels with a grid and an outlined center pixel. The outlined pixel is the sampled color, including on Retina displays and near screen edges. Color samples are converted to sRGB before formatting. Available formats: hex, short hex when exact, RGB, HSL, HSB, Lab D65, AppKit, SwiftUI, and UIColor. The reference format can differ from the primary format. Set a contrast reference to compare relative luminance; the displayed ratio follows the WCAG sRGB formula. With Loupe active and marker editing off, arrows pin and nudge the sample one physical pixel; Shift-Arrows move ten pixels. Nudges stop at the display edges. Space pins the sample or resumes following the mouse. C copies the value; Shift-C saves a swatch.
 
-Saved colors persist, support JSON and named RGB Adobe ACO export, and can be imported from either format. Non-RGB ACO records are rejected with a conversion message. Palette clearing asks for confirmation.
+Saved colors persist, support JSON and named RGB Adobe ACO export, and can be imported from either format. Non-RGB ACO records are rejected with a conversion message. Import appends new colors in file order. If the combined palette would exceed 128 colors, the import stops and your saved colors stay intact. Palette clearing asks for confirmation.
 
 ## Text
 
@@ -74,7 +74,7 @@ Formats: `plain`, `html`, `url`, `c`, `bytes`, `nsdata`, `names`. With no text a
 
 ## Image and window preview
 
-Open an image/PDF, paste an image, or select a Mac window. Live mode refreshes a file, image clipboard, or chosen window; window sources stay selected even when another window becomes frontmost. Move the preview onto any connected display (including a display connected through macOS AirPlay). Closing the preview stops capture and releases a window snapshot.
+Open an image/PDF, paste an image, or select a Mac window. Live mode refreshes a file, image clipboard, or chosen window; window sources stay selected even when another window becomes frontmost. If the selected window closes or leaves the screen, Live stops and clears the last frame. Move the preview onto any connected display (including a display connected through macOS AirPlay). Closing the preview stops capture and releases a window snapshot.
 
 The Mac-first scope does not include an iOS/watchOS receiver, remote pairing/server, Apple Watch transfer, AirPlay session management, or proprietary Photoshop/Acorn document APIs. Preview those apps' windows or their exported files instead. Font Awesome 4.7 is bundled for icon-font inspection; search `fa-heart` or select FontAwesome and search icon names. The unmodified font and 786 CSS names/aliases have their original OFL/MIT licenses included in the app. Installed fonts remain selectable. This is an independently implemented toolset, not a claim of complete compatibility with xScope's companion apps, templates, or file formats.
 

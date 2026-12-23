@@ -27,7 +27,7 @@ Detection is contrast-based, not semantic object recognition. Complex imagery an
 
 ## Validation
 
-Swift Testing covers reverse drags, clipping, constrained squares, Retina units, movement bounds, image orientation, channel conversion, tolerance, invalid buffers, gap measurements, one-pixel features, object bounds, disconnected details, and shadow exclusion. Lifecycle stress tests cover repeated tool switches and copies, stale capture completions, and window cleanup. To run the native check against the WindowServer with Screen Recording permission, run `SCHNAPS_TEST_WINDOW_SERVER=1 swift test --filter windowServerCopyStress`. It draws a ruler over a test window and checks the captured pixels and displayed windows after copy in both freeze modes.
+Swift Testing covers reverse drags, clipping, constrained squares, Retina units, movement bounds, image orientation, channel conversion, tolerance, invalid buffers, gap measurements, one-pixel features, object bounds, disconnected details, and shadow exclusion. Lifecycle stress tests cover repeated tool switches and copies, stale capture completions, and window cleanup. To run the native check against the WindowServer with Screen Recording permission, run `SCHNAPS_TEST_WINDOW_SERVER=1 swift test --filter windowServerCopyStress`. It draws a ruler over a test window and checks the captured pixels and displayed windows after copy in both freeze modes. Run `SCHNAPS_TEST_WINDOW_SERVER=1 swift test` to also exercise live window preview against a changing test panel and full-page PNG and PDF export against an offline WebKit fixture.
 
 ## Design tools
 

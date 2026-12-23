@@ -16,7 +16,7 @@ Schnaps keeps its native sidebar settings. General, Screenshots, Tolerance, and 
 
 During measurement, C copies the current area or the rectangle formed by the two distance rulers. P saves it. Export uses the frozen image when available. For a fresh capture, the measurement canvases briefly hide their marks. Screen Recording permission is required for export. Manual area measurement also works with capture permission denied.
 
-Choose an export folder, PNG/JPEG, native Retina or 1x resolution, and capture sounds. Padding ranges from 0–100 logical points; Auto adds 8% of the shorter side, bounded to 8–64 points. Padding clips at the display edge. Hold Option with C/P to toggle it: configured padding becomes zero; zero becomes Auto.
+Choose an export folder, PNG/JPEG, native Retina or 1x resolution, and capture sounds. Padding ranges from 0–100 logical points; Auto adds 8% of the shorter side, bounded to 8–64 points. Turning Auto off restores your last manual value, even after restarting. Padding clips at the display edge. Hold Option with C/P to toggle it: configured padding becomes zero; zero becomes Auto.
 
 Copy sound and Save sound each offer Pop, Purr, Glass, and Tink, with a speaker button to preview each selection. Copy defaults to Pop and Save defaults to Purr. The selections are saved independently. Play sounds controls both copying and saving screenshots and disables both sound selectors and preview buttons when off.
 
@@ -24,7 +24,7 @@ Copy sound and Save sound each offer Pop, Purr, Glass, and Tink, with a speaker 
 
 Customize each of the six presets from 0–100 with a slider or an editable numeric field. Typed values are clamped to that range. Choose a default preset; the menu bar, T/Shift-T, and optional scroll adjustment share this selection. Changing a preset updates active measurements immediately. Preset identity remains stable even when values overlap or are reordered.
 
-Schnaps preserves its established defaults (0, 8, 18, 36) rather than changing existing users' edge detection. Restore Defaults resets those values and selects Medium.
+Restore Defaults resets the six thresholds to 0, 2, 8, 12, 24, and 36 and selects Low.
 
 ## Appearance
 
