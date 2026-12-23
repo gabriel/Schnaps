@@ -27,11 +27,13 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
   private var fileDate: Date?
   private var generation = UUID()
   private var clipboardChangeCount: Int?
+  private let dialogs: FileDialogs
   private let pasteboard: NSPasteboard
   private let captureWindow: @MainActor (UInt32) async throws -> NSImage
 
-  init(pasteboard: NSPasteboard = .general,
+  init(pasteboard: NSPasteboard = .general, dialogs: FileDialogs = FileDialogs(),
        captureWindow: @escaping @MainActor (UInt32) async throws -> NSImage = ImagePreview.captureWindow) {
+    self.dialogs = dialogs
     self.pasteboard = pasteboard
     self.captureWindow = captureWindow
     super.init()
@@ -62,7 +64,7 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
     let panel = NSOpenPanel()
     panel.allowedContentTypes = [.image, .pdf]
     panel.allowsMultipleSelection = false
-    if panel.runModal() == .OK, let url = panel.url {
+    if let url = dialogs.choose(panel) {
       openFile(url)
     }
   }

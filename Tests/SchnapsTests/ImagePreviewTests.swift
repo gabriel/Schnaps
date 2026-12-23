@@ -190,3 +190,43 @@ extension OverlayStartupTests {
     #expect(!preview.live)
   }
 }
+
+extension OverlayStartupTests {
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["SCHNAPS_TEST_WINDOW_SERVER"] == "1"),
+        .timeLimit(.minutes(1)))
+  func visiblePreviewPollsOnlyTheChosenSourceAndStopsWhenClosed() async throws {
+    _ = NSApplication.shared
+    let snapshot = try testSnapshot()
+    let data = try ScreenshotExport.encoded(snapshot.image, format: "png")
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+    try data.write(to: file)
+    let board = NSPasteboard.withUniqueName()
+    let image = NSImage(cgImage: snapshot.image, size: CGSize(width: 100, height: 100))
+    let model = ImagePreview(pasteboard: board, captureWindow: { _ in image })
+    defer {
+      model.setLive(false)
+      board.releaseGlobally()
+      try? FileManager.default.removeItem(at: file)
+    }
+    model.show()
+    let window = try #require(NSApp.windows.first { $0.isVisible && $0.delegate === model })
+    defer { if window.isVisible { window.close() } }
+    model.openFile(file)
+    #expect(model.image != nil)
+    try FileManager.default.removeItem(at: file)
+    for _ in 0..<60 where model.image != nil { try await Task.sleep(for: .milliseconds(25)) }
+    #expect(model.error != nil && model.image == nil)
+    model.paste()
+    board.clearContents()
+    board.setData(data, forType: .png)
+    for _ in 0..<60 where model.image == nil { try await Task.sleep(for: .milliseconds(25)) }
+    #expect(model.image != nil && model.error == nil)
+    model.windowID = 20
+    model.previewWindow()
+    for _ in 0..<60 where model.image !== image { try await Task.sleep(for: .milliseconds(25)) }
+    #expect(model.image === image)
+    model.moveToDisplay()
+    window.close()
+    #expect(!model.live && model.image == nil)
+  }
+}

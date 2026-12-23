@@ -21,3 +21,13 @@ Monitor PR #139 again after the follow-up design tool, restart, preview and text
 ## Delegated follow-up
 
 Monitor PR #139 again after the expanded workflow and live capture tests. Verify both macOS checks on the latest head. Diagnose and fix any failures caused by this change, test, commit and push fixes, then monitor again until green. Leave the PR open and report the verified SHA and results or a concrete blocker. This prompt is already logged.
+
+## Follow-up request
+
+> 44.4% coverage is still pretty low. Please get it as close to 100% as possible and fix any more bugs you find.
+>
+> Create mocks for different system behavior and test out behavior in those conditions.
+
+## Delegated follow-up
+
+Monitor PR #139 again after the coverage and system mock changes. Verify both macOS jobs on the latest head, diagnose and fix failures caused by the changes, test, commit and push fixes, and monitor again until green. Leave the PR open and report the verified SHA and results or a concrete blocker. This prompt is already logged.

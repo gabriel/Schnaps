@@ -8,7 +8,15 @@ extension OverlayStartupTests {
         .timeLimit(.minutes(1)))
   func fullPageExportsRestoreScrolledPreview() async throws {
     _ = NSApplication.shared
-    let model = BrowserPreview()
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var destination: URL?
+    var names = [String]()
+    let model = BrowserPreview(dialogs: FileDialogs(choose: { panel in
+      names.append(panel.nameFieldStringValue)
+      return destination
+    }))
     let panel = NSPanel(contentRect: CGRect(x: 50, y: 50, width: 320, height: 200),
                         styleMask: .borderless, backing: .buffered, defer: false)
     panel.isReleasedWhenClosed = false
@@ -29,7 +37,16 @@ extension OverlayStartupTests {
     try #require(model.canExport)
     let view = model.webView
     _ = try await view.evaluateJavaScript("scrollTo({top:100,behavior:'instant'})")
-    let png = try await model.capturePage(png: true)
+    func export(png: Bool, to url: URL?) async throws {
+      destination = url
+      model.export(png: png)
+      #expect(model.busy && !model.canExport)
+      for _ in 0..<200 where model.busy { try await Task.sleep(for: .milliseconds(25)) }
+      try #require(model.canExport)
+    }
+    let pngURL = folder.appendingPathComponent("page.png")
+    try await export(png: true, to: pngURL)
+    let png = try Data(contentsOf: pngURL)
     let bitmap = try #require(NSBitmapImageRep(data: png))
     #expect(bitmap.pixelsWide == 320)
     #expect(bitmap.pixelsHigh == 530)
@@ -44,10 +61,54 @@ extension OverlayStartupTests {
     let restored = try await view.evaluateJavaScript(
       "scrollY === 100 && !document.querySelector('header').hasAttribute('style')")
     #expect(restored as? Bool == true)
-    let pdf = try await model.capturePage(png: false)
+    let pdfURL = folder.appendingPathComponent("page.pdf")
+    try await export(png: false, to: pdfURL)
+    let pdf = try Data(contentsOf: pdfURL)
     let provider = try #require(CGDataProvider(data: pdf as CFData))
     let document = try #require(CGPDFDocument(provider))
     let page = try #require(document.page(at: 1))
     #expect(page.getBoxRect(.mediaBox).size == CGSize(width: 320, height: 530))
+    try await export(png: false, to: nil)
+    #expect(names == ["Schnaps Page.png", "Schnaps Page.pdf", "Schnaps Page.pdf"])
+    #expect(model.error == nil)
+    try await export(png: false, to: folder)
+    #expect(model.error != nil)
+    model.error = nil
+    _ = try await view.evaluateJavaScript("document.body.style.height='33000px'")
+    try await export(png: true, to: pngURL)
+    #expect(model.error?.contains("too large") == true)
+    let afterFailure = try await view.evaluateJavaScript("scrollY === 100 && !document.querySelector('header').hasAttribute('style')")
+    #expect(afterFailure as? Bool == true)
+    let original = try Data(contentsOf: pngURL)
+    #expect(original == png)
+  }
+}
+
+extension OverlayStartupTests {
+  @Test func navigationFailuresRecoveryAndProcessTermination() throws {
+    _ = NSApplication.shared
+    var requests = [URLRequest]()
+    let model = BrowserPreview(navigate: { _, request in requests.append(request) })
+    let view = model.webView
+    for invalid in ["", "https://", "file:///etc", "https://user:pass@example.invalid"] {
+      model.address = invalid
+      model.load()
+      #expect(model.error != nil && requests.isEmpty)
+    }
+    model.address = "  example.invalid/a path  "
+    model.load()
+    #expect(requests.first?.url?.absoluteString == "https://example.invalid/a%20path")
+    #expect(model.busy && !model.canExport && model.error == nil)
+    model.webView(view, didFailProvisionalNavigation: nil, withError: URLError(.notConnectedToInternet))
+    #expect(!model.busy && model.error != nil && !model.canExport)
+    model.load()
+    model.webView(view, didFail: nil, withError: URLError(.timedOut))
+    #expect(!model.busy && model.error != nil && !model.canExport)
+    model.load()
+    model.webViewWebContentProcessDidTerminate(view)
+    #expect(!model.busy && !model.canExport && model.error != nil)
+    model.load()
+    model.webView(view, didFailProvisionalNavigation: nil, withError: URLError(.cancelled))
+    #expect(!model.busy && !model.canExport && model.error == nil)
   }
 }

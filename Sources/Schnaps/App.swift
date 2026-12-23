@@ -19,12 +19,13 @@ struct SchnapsApp {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private var statusItem: NSStatusItem?
+    private(set) var statusItem: NSStatusItem?
     private var applyingPreferences = false
     private var settingsWindow: NSWindow?
     private let settingsNavigation = SettingsNavigation()
-    private let recordingPermission = ScreenRecordingPermission.shared
-    private let overlay = OverlayController()
+    private let recordingPermission: ScreenRecordingPermission
+    private let overlay: OverlayController
+    private let presentAlert: (NSAlert) -> NSApplication.ModalResponse
     private let designTools = DesignToolsController()
     private let toolOverlay = ToolOverlayController()
     private let textInspector = TextInspectorWindow()
@@ -33,7 +34,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusIconSubscription: AnyCancellable?
     private let updateChannels = UpdateChannelSettings()
     private lazy var updaterController = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: updateChannels, userDriverDelegate: nil)
-    private var hotKeys: [EventHotKeyRef] = []
+    typealias RegisterShortcut = @MainActor (ShortcutBinding, UInt32) -> (() -> Void)?
+    private let registerShortcut: RegisterShortcut
+    private var removeRegistrations: [() -> Void] = []
     private var recordingShortcut = false
     private var handler: EventHandlerRef?
     private var floatingToolsActive = false
@@ -41,6 +44,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var escapeSubscriptions = Set<AnyCancellable>()
     private lazy var floatingEscape = FloatingToolEscapeShortcut {
         DesignTools.shared.dismiss?()
+    }
+
+    init(recordingPermission: ScreenRecordingPermission = .shared,
+         overlay: OverlayController = OverlayController(),
+         presentAlert: @escaping (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() },
+         registerShortcut: @escaping RegisterShortcut = AppDelegate.registerHotKey) {
+        self.recordingPermission = recordingPermission
+        self.overlay = overlay
+        self.presentAlert = presentAlert
+        self.registerShortcut = registerShortcut
+    }
+
+    private static func registerHotKey(_ binding: ShortcutBinding, id: UInt32) -> (() -> Void)? {
+        var key: EventHotKeyRef?
+        let result = RegisterEventHotKey(binding.keyCode, binding.carbonModifiers,
+            EventHotKeyID(signature: 0x5343484E, id: id), GetApplicationEventTarget(), 0, &key)
+        guard result == noErr, let key else { return nil }
+        return { UnregisterEventHotKey(key) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -109,12 +130,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if recording { self?.removeHotKeys() } else { self?.refreshHotKeys() }
             self?.updateEscapeShortcut()
         }
-        ShortcutSettings.shared.checkAvailability = { binding in
-            var key: EventHotKeyRef?
-            let status = RegisterEventHotKey(binding.keyCode, binding.carbonModifiers,
-                EventHotKeyID(signature: 0x5343484E, id: 100), GetApplicationEventTarget(), 0, &key)
-            if let key { UnregisterEventHotKey(key) }
-            return status == noErr
+        ShortcutSettings.shared.checkAvailability = { [registerShortcut] binding in
+            guard let unregister = registerShortcut(binding, 100) else { return false }
+            unregister()
+            return true
         }
         let launchEvent = NSAppleEventManager.shared().currentAppleEvent
         let launchedAtLogin = launchEvent?.eventID == kAEOpenApplication
@@ -360,18 +379,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             alert.addButton(withTitle: L(recordingPermission.hasRequested ? "Open Settings…" : "Allow Screen Recording…"))
             alert.addButton(withTitle: L("Measure Area"))
             alert.addButton(withTitle: L("Cancel"))
-            let response = alert.runModal()
+            let response = presentAlert(alert)
             if response == .alertFirstButtonReturn {
                 if recordingPermission.hasRequested {
                     recordingPermission.openSettings()
                 } else {
-                    Task { [weak self] in
-                        guard let self else { return }
-                        await recordingPermission.request()
-                        if recordingPermission.granted {
-                            overlay.toggle(mode: mode)
-                        }
-                    }
+                    overlay.requestDimensions(using: recordingPermission)
                 }
                 return
             }
@@ -403,7 +416,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             window.setFrameAutosaveName("SchnapSettings")
             window.isReleasedWhenClosed = false
             window.contentViewController = NSHostingController(rootView: SettingsView(
-                navigation: settingsNavigation, updates: UpdateSettings(updater: updaterController.updater, channels: updateChannels)))
+                navigation: settingsNavigation, updates: UpdateSettings(updater: updaterController.updater, channels: updateChannels),
+                recordingPermission: recordingPermission))
             window.center()
             settingsWindow = window
         }
@@ -426,25 +440,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard id.signature == 0x5343484E else { return OSStatus(eventNotHandledErr) }
             let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
             MainActor.assumeIsolated {
-                let delegate=Unmanaged<AppDelegate>.fromOpaque(context).takeUnretainedValue()
-                if id.id == FloatingToolEscapeShortcut.identifier {
-                    delegate.floatingEscape.handle(pressed: pressed)
-                    return
-                }
-                guard pressed else { return }
-                switch id.id {
-                case 1,2: delegate.start(mode:id.id==2 ? .findDimensions:.area)
-                case 3...9:
-                    delegate.activateDesignTool(DesignTool.allCases[Int(id.id)-3])
-                case 10: delegate.editOnScreen()
-                case 11: delegate.hideDesignTools()
-                case 12: delegate.copySampledColor()
-                default: break
-                }
+                let delegate = Unmanaged<AppDelegate>.fromOpaque(context).takeUnretainedValue()
+                delegate.handleHotKey(id.id, pressed: pressed)
             }
             return noErr
         }, eventTypes.count, &eventTypes, pointer, &handler)
         refreshHotKeys()
+    }
+
+    func handleHotKey(_ id: UInt32, pressed: Bool) {
+        // A Carbon event may already be queued when the recorder unregisters the shortcuts.
+        guard !recordingShortcut else { return }
+        if id == FloatingToolEscapeShortcut.identifier {
+            floatingEscape.handle(pressed: pressed)
+            return
+        }
+        guard pressed, let action = ShortcutAction(rawValue: id) else { return }
+        switch action {
+        case .area: start(mode: .area)
+        case .dimensions: start(mode: .findDimensions)
+        case .ruler, .guides, .frames, .overlay, .screens, .loupe, .crosshair:
+            activateDesignTool(DesignTool.allCases[Int(action.rawValue - ShortcutAction.ruler.rawValue)])
+        case .edit: editOnScreen()
+        case .hide: hideDesignTools()
+        case .copyColor: copySampledColor()
+        }
     }
 
     private func updateEscapeShortcut() {
@@ -455,8 +475,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func removeHotKeys() {
-        for key in hotKeys { UnregisterEventHotKey(key) }
-        hotKeys.removeAll()
+        for unregister in removeRegistrations { unregister() }
+        removeRegistrations.removeAll()
     }
     private func refreshHotKeys() {
         removeHotKeys()
@@ -464,23 +484,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for action in ShortcutAction.allCases {
             let binding = ShortcutSettings.shared.binding(for: action)
             guard binding.enabled else { continue }
-            var hotKey: EventHotKeyRef?
-            let result = RegisterEventHotKey(binding.keyCode, binding.carbonModifiers,
-                EventHotKeyID(signature: 0x5343484E, id: action.rawValue), GetApplicationEventTarget(), 0, &hotKey)
-            if result == noErr, let hotKey { hotKeys.append(hotKey) }
+            if let unregister = registerShortcut(binding, action.rawValue) { removeRegistrations.append(unregister) }
             else { errors.append("\(action.title): \(binding.label) is in use by macOS or another app.") }
         }
         ShortcutSettings.shared.registrationErrors = errors
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        overlay.stop()
         toolOverlay.prepareToTerminate()
         return .terminateNow
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         floatingEscape.update(active: false, blocked: false)
-        for hotKey in hotKeys { UnregisterEventHotKey(hotKey) }
+        NotificationCenter.default.removeObserver(self)
+        removeHotKeys()
         if let handler { RemoveEventHandler(handler) }
+        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+        statusItem = nil
+        ShortcutSettings.shared.onChange = nil
+        ShortcutSettings.shared.onRecordingChanged = nil
+        ShortcutSettings.shared.checkAvailability = nil
+        designTools.stop()
     }
 }

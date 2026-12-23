@@ -4,9 +4,15 @@ import SettingsUI
 import SwiftUI
 
 struct ToolInspectorView: View {
-  private enum Pane { case tool, workspace }
+  enum Pane { case tool, workspace }
   @State private var pane = Pane.tool
-  @ObservedObject var tools = DesignTools.shared
+  @ObservedObject var tools: DesignTools
+
+  init(tools: DesignTools = .shared, pane: Pane = .tool) {
+    self.tools = tools
+    _pane = State(initialValue: pane)
+  }
+
   @State private var preset = ScreenTemplate.standardPhone.name
   @State private var breakpoint = 960.0
   private func field(_ title: String, _ key: WritableKeyPath<DesignMarker, Double>) -> some View {
@@ -190,16 +196,7 @@ struct ToolInspectorView: View {
           field("Aspect ratio (0 = free)", \.aspectRatio)
           HStack {
             Button("Portrait / Landscape", action: tools.swapOrientation)
-            Button("Center on Display") {
-              if let screen = NSScreen.screens.first(where: {
-                DesignTools.displayID($0) == marker.display
-              }) {
-                tools.update {
-                  $0.x = (screen.frame.width - $0.width) / 2
-                  $0.y = (screen.frame.height - $0.height) / 2
-                }
-              }
-            }
+            Button("Center on Display", action: tools.centerSelectedMarker)
           }
         }
         if marker.tool == .screens { screens }
@@ -239,10 +236,7 @@ struct ToolInspectorView: View {
           selection: Binding(
             get: { Color(nsColor: NSColor(schnapsHex: marker.color) ?? .systemBlue) },
             set: { color in
-              guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
-              let hex = String(
-                format: "%02X%02X%02XFF", Int((rgb.redComponent * 255).rounded()),
-                Int((rgb.greenComponent * 255).rounded()), Int((rgb.blueComponent * 255).rounded()))
+              let hex = NSColor(color).withAlphaComponent(1).schnapsHex
               tools.update { $0.color = hex }
             }), supportsOpacity: false)
       }
@@ -291,25 +285,14 @@ struct ToolInspectorView: View {
       }
       Button("Remove Image") { tools.update { $0.imageName = nil } }
       SettingsPicker("Breakpoint", selection: $breakpoint) {
-        ForEach([320.0, 375, 393, 768, 960, 1024, 1280, 1440], id: \.self) {
+        ForEach(BrowserPreview.breakpoints, id: \.self) {
           Text("\(Int($0)) pt").tag($0)
         }
       }
-      Button("Apply Breakpoint") {
-        if tools.selected?.attachedWindow != nil {
-          tools.resizeAttachedWindow(width: breakpoint)
-        } else {
-          tools.update { $0.width = breakpoint }
-        }
-      }
+      Button("Apply Breakpoint") { tools.applyBreakpoint(breakpoint) }
       Button("Next Breakpoint") {
-        let sizes = [320.0, 375, 393, 768, 960, 1024, 1280, 1440]
-        breakpoint = sizes.first(where: { $0 > breakpoint }) ?? sizes[0]
-        if tools.selected?.attachedWindow != nil {
-          tools.resizeAttachedWindow(width: breakpoint)
-        } else {
-          tools.update { $0.width = breakpoint }
-        }
+        breakpoint = BrowserPreview.nextBreakpoint(after: breakpoint)
+        tools.applyBreakpoint(breakpoint)
       }
     }
   }

@@ -11,6 +11,9 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
   let webView: WKWebView
   @Published var address = ""
   static let breakpoints = [320.0, 375, 393, 768, 960, 1024, 1280, 1440]
+  static func nextBreakpoint(after value: Double) -> Double {
+    breakpoints.first(where: { $0 > value }) ?? breakpoints[0]
+  }
   @Published private var viewportWidth = 960.0
   var width: Double {
     get { viewportWidth }
@@ -23,7 +26,12 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
   @Published var busy = false
   @Published var error: String?
   private var window: NSWindow?
-  override init() {
+  private let dialogs: FileDialogs
+  private let navigate: (WKWebView, URLRequest) -> Void
+  init(dialogs: FileDialogs = FileDialogs(),
+       navigate: @escaping (WKWebView, URLRequest) -> Void = { view, request in view.load(request) }) {
+    self.dialogs = dialogs
+    self.navigate = navigate
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
     webView = WKWebView(frame: .zero, configuration: config)
@@ -58,7 +66,9 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
     }
     address = url.absoluteString
     busy = true
-    webView.load(URLRequest(url: url))
+    error = nil
+    pageLoaded = false
+    navigate(webView, URLRequest(url: url))
   }
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     busy = true
@@ -66,20 +76,31 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
   }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     busy = false
+    error = nil
     pageLoaded = webView.url != nil
     address = webView.url?.absoluteString ?? address
   }
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-    busy = false
-    self.error = error.localizedDescription
+    navigationFailed(error)
   }
   func webView(
     _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
     withError error: Error
   ) {
-    busy = false
-    self.error = error.localizedDescription
+    navigationFailed(error)
   }
+  private func navigationFailed(_ failure: Error) {
+    busy = false
+    pageLoaded = false
+    error = (failure as? URLError)?.code == .cancelled ? nil : failure.localizedDescription
+  }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    busy = false
+    pageLoaded = false
+    error = "The web page stopped responding. Open it again to retry."
+  }
+
   func export(png: Bool) {
     guard canExport else { return }
     busy = true
@@ -90,13 +111,13 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
         let panel = NSSavePanel()
         panel.allowedContentTypes = png ? [.png] : [.pdf]
         panel.nameFieldStringValue = "Schnaps Page." + (png ? "png" : "pdf")
-        if panel.runModal() == .OK, let url = panel.url {
+        if let url = dialogs.choose(panel) {
           try data.write(to: url, options: .atomic)
         }
       } catch { self.error = error.localizedDescription }
     }
   }
-  func capturePage(png: Bool) async throws -> Data {
+  private func capturePage(png: Bool) async throws -> Data {
     if png { return try await capturePNG() }
     return try await withCheckedThrowingContinuation { continuation in
       webView.createPDF(configuration: WKPDFConfiguration()) { continuation.resume(with: $0) }

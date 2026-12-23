@@ -317,7 +317,7 @@ final class DesignCanvas: NSView {
     }
     if let name = marker.imageName, name == URL(fileURLWithPath: name).lastPathComponent {
       if imageCache[name] == nil {
-        imageCache[name] = NSImage(contentsOf: DesignTools.imageFolder.appendingPathComponent(name))
+        imageCache[name] = NSImage(contentsOf: state.imageFolder.appendingPathComponent(name))
       }
       if let image = imageCache[name] { drawImage(image, in: marker.rect, opacity: marker.opacity) }
     }
@@ -532,9 +532,10 @@ final class DesignCanvas: NSView {
     outline.lineWidth = 1
     outline.stroke()
     if let color = sample(point) {
-      let value = color.formatted(state.colorFormat)
+      let pin = state.frozenLoupe
       DispatchQueue.main.async { [weak self] in
-        guard let self else { return }
+        guard let self, self.state.loupe, self.state.frozenLoupe == pin else { return }
+        let value = color.formatted(self.state.colorFormat)
         self.state.colorSample = color
         if self.state.colorValue != value { self.state.colorValue = value }
         self.state.referenceColor = color.formatted(self.state.referenceFormat)

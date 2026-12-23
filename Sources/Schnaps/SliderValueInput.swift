@@ -9,7 +9,7 @@ struct SliderValueInput: View {
   var step: Double? = nil
   var unit: String? = nil
 
-  private var boundedValue: Binding<Double> {
+  var boundedValue: Binding<Double> {
     Binding(get: { value }, set: { newValue in
       guard newValue.isFinite else { return }
       let rounded = step.map { (newValue / $0).rounded() * $0 } ?? newValue

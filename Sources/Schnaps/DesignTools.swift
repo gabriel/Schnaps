@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import MeasurementCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum DesignTool: String, CaseIterable, Identifiable, Codable {
   case ruler = "Rulers"
@@ -103,7 +104,10 @@ final class DesignTools: ObservableObject {
     }
   }
   @Published var selectedID: UUID?
-  @Published var tool: DesignTool = .ruler
+  fileprivate var pendingLoupe: Task<Void, Never>?
+  @Published var tool: DesignTool = .ruler {
+    didSet { if tool != .loupe { pendingLoupe?.cancel() } }
+  }
   @Published var visible = false {
     didSet {
       if visible && !oldValue {
@@ -149,6 +153,10 @@ final class DesignTools: ObservableObject {
     didSet { defaults.set(swatches, forKey: "designSwatches") }
   }
   @Published var error: String?
+  var windowRefresh: Task<Void, Never>?
+  let windowSystem: WindowSystem
+  private let dialogs: FileDialogs
+  private let pasteboard: NSPasteboard
   @Published var availableWindows: [DesignWindow] = []
   var hasVisibleMarkers: Bool { visible && markers.contains(where: \.isVisible) }
   var isActive: Bool { hasVisibleMarkers || loupe || crosshair }
@@ -189,7 +197,14 @@ final class DesignTools: ObservableObject {
   var contrastSample: InspectorColor?
   private let key = "designMarkers.v1"
   private let defaults: UserDefaults
-  init(defaults: UserDefaults = .standard) {
+  let imageFolder: URL
+  init(defaults: UserDefaults = .standard, imageFolder: URL = DesignTools.defaultImageFolder,
+       windowSystem: WindowSystem = WindowSystem(),
+       dialogs: FileDialogs = FileDialogs(), pasteboard: NSPasteboard = .general) {
+    self.dialogs = dialogs
+    self.pasteboard = pasteboard
+    self.windowSystem = windowSystem
+    self.imageFolder = imageFolder
     self.defaults = defaults
     if let data = defaults.data(forKey: key),
       let items = try? JSONDecoder().decode([DesignMarker].self, from: data)
@@ -245,6 +260,19 @@ final class DesignTools: ObservableObject {
       }
     }
   }
+  func centerSelectedMarker() {
+    guard let marker = selected,
+          let screen = NSScreen.screens.first(where: { Self.displayID($0) == marker.display })
+    else { return }
+    update {
+      $0.x = (screen.frame.width - $0.width) / 2
+      $0.y = (screen.frame.height - $0.height) / 2
+    }
+  }
+  func applyBreakpoint(_ width: Double) {
+    if selected?.attachedWindow != nil { resizeAttachedWindow(width: width) }
+    else { update { $0.width = width } }
+  }
   func swapOrientation() {
     guard let index = markers.firstIndex(where: { $0.id == selectedID }) else { return }
     var marker = markers[index]
@@ -281,7 +309,7 @@ final class DesignTools: ObservableObject {
       }
     }
     if marker.tool == .ruler {
-      for i in result.indices where result[i].id != marker.id && result[i].tool == .ruler {
+      for i in result.indices where result[i].id != marker.id && result[i].tool == .ruler && !result[i].locked {
         if synchronizeLength { result[i].width = marker.width }
         if synchronizeAngle { result[i].angle = marker.angle }
       }
@@ -360,6 +388,7 @@ final class DesignTools: ObservableObject {
     if !isActive { editing = false }
   }
   func hide() {
+    pendingLoupe?.cancel()
     visible = false
     editing = false
     crosshair = false
@@ -374,13 +403,14 @@ final class DesignTools: ObservableObject {
   }
   func copyColor() {
     guard colorSample != nil else { return }
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(colorValue, forType: .string)
+    pasteboard.clearContents()
+    pasteboard.setString(colorValue, forType: .string)
   }
   func exportPalette(aco: Bool) {
     let panel = NSSavePanel()
+    panel.allowedContentTypes = aco ? [UTType(filenameExtension: "aco") ?? .data] : [.json]
     panel.nameFieldStringValue = "Schnaps Colors." + (aco ? "aco" : "json")
-    guard panel.runModal() == .OK, let url = panel.url else { return }
+    guard let url = dialogs.choose(panel) else { return }
     do { try writePalette(to: url, aco: aco) } catch { self.error = error.localizedDescription }
   }
   func writePalette(to url: URL, aco: Bool) throws {
@@ -396,17 +426,16 @@ final class DesignTools: ObservableObject {
     alert.informativeText = "Export your palette first if you want to keep a copy."
     alert.addButton(withTitle: "Cancel")
     alert.addButton(withTitle: "Clear")
-    if alert.runModal() == .alertSecondButtonReturn { swatches = [] }
+    if dialogs.confirm(alert) == .alertSecondButtonReturn { swatches = [] }
   }
   func importPalette() {
     let panel = NSOpenPanel()
     panel.allowsMultipleSelection = false
-    guard panel.runModal() == .OK, let url = panel.url else { return }
+    guard let url = dialogs.choose(panel) else { return }
     do { try readPalette(from: url) } catch { self.error = error.localizedDescription }
   }
   func readPalette(from url: URL) throws {
-    let data = try Data(contentsOf: url)
-    guard data.count <= 1_000_000 else { throw CocoaError(.fileReadTooLarge) }
+    let data = try FileDialogs.readSmallFile(url)
     let values =
       try url.pathExtension.lowercased() == "aco"
       ? ColorPalette.readACO(data).map(\.hex) : JSONDecoder().decode([String].self, from: data)
@@ -425,7 +454,7 @@ final class DesignTools: ObservableObject {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [.json]
     panel.nameFieldStringValue = "Schnaps Layout.json"
-    guard panel.runModal() == .OK, let url = panel.url else { return }
+    guard let url = dialogs.choose(panel) else { return }
     do { try writeLayout(to: url) } catch { self.error = error.localizedDescription }
   }
   func writeLayout(to url: URL) throws {
@@ -435,12 +464,11 @@ final class DesignTools: ObservableObject {
     let panel = NSOpenPanel()
     panel.allowedContentTypes = [.json]
     panel.allowsMultipleSelection = false
-    guard panel.runModal() == .OK, let url = panel.url else { return }
+    guard let url = dialogs.choose(panel) else { return }
     do { try readLayout(from: url) } catch { self.error = error.localizedDescription }
   }
   func readLayout(from url: URL) throws {
-    let data = try Data(contentsOf: url)
-    guard data.count <= 1_000_000 else { throw CocoaError(.fileReadTooLarge) }
+    let data = try FileDialogs.readSmallFile(url)
     let decoded = try JSONDecoder().decode([DesignMarker].self, from: data)
     guard decoded.count <= 100, decoded.filter({ $0.tool == .ruler }).count <= 2,
       !decoded.contains(where: { $0.tool == .loupe || $0.tool == .crosshair })
@@ -460,21 +488,24 @@ final class DesignTools: ObservableObject {
     (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
       ?? 0
   }
-  static var imageFolder: URL {
+  static var defaultImageFolder: URL {
     FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("Schnaps/Overlay Images", isDirectory: true)
   }
   func chooseImage(clipboard: Bool = false) {
     var image: NSImage?
     if clipboard {
-      image = NSImage(pasteboard: NSPasteboard.general)
+      image = NSImage(pasteboard: pasteboard)
     } else {
       let panel = NSOpenPanel()
       panel.allowedContentTypes = [.png, .jpeg, .tiff, .heic]
       panel.allowsMultipleSelection = false
-      guard panel.runModal() == .OK, let url = panel.url else { return }
+      guard let url = dialogs.choose(panel) else { return }
       image = NSImage(contentsOf: url)
     }
+    attachImage(image)
+  }
+  func attachImage(_ image: NSImage?) {
     guard let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
       cg.width <= 8192, cg.height <= 8192, cg.width * cg.height <= 32_000_000,
       let data = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
@@ -484,9 +515,9 @@ final class DesignTools: ObservableObject {
     }
     do {
       try FileManager.default.createDirectory(
-        at: Self.imageFolder, withIntermediateDirectories: true)
+        at: imageFolder, withIntermediateDirectories: true)
       let name = UUID().uuidString + ".png"
-      try data.write(to: Self.imageFolder.appendingPathComponent(name), options: .atomic)
+      try data.write(to: imageFolder.appendingPathComponent(name), options: .atomic)
       update {
         $0.imageName = name
         $0.width = Double(cg.width) / image.size.width > 1 ? image.size.width : Double(cg.width)
@@ -509,7 +540,12 @@ final class DesignTools: ObservableObject {
 
 @MainActor
 final class DesignToolsController {
-  let state = DesignTools.shared
+  let state: DesignTools
+  private var permission: ScreenRecordingPermission { state.windowSystem.permission }
+  private let captureScreens: @MainActor () async throws -> [UInt32: ScreenSnapshot]
+  private let export: (ScreenSnapshot, CGRect, Bool) throws -> Void
+  private let presentAlert: (NSAlert) -> NSApplication.ModalResponse
+  private var screenObserver: NSObjectProtocol?
   private var windows: [DesignPanel] = []
   private var ticker: Timer?
   private var captureTask: Task<Void, Never>?
@@ -522,7 +558,16 @@ final class DesignToolsController {
   private var wasEditing = false
   private var localMouseMonitor: Any?
   private var globalMouseMonitor: Any?
-  init() {
+  init(state: DesignTools = .shared,
+       captureScreens: @escaping @MainActor () async throws -> [UInt32: ScreenSnapshot] = ScreenSnapshot.capture,
+       export: @escaping (ScreenSnapshot, CGRect, Bool) throws -> Void = { snapshot, region, copy in
+         _ = try ScreenshotExport.export(snapshot: snapshot, region: region, copy: copy, togglePadding: false)
+       },
+       presentAlert: @escaping (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }) {
+    self.state = state
+    self.captureScreens = captureScreens
+    self.export = export
+    self.presentAlert = presentAlert
     let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp]
     localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
       self?.updateMouseInput(after: event.type)
@@ -535,21 +580,41 @@ final class DesignToolsController {
     state.show = { [weak self] tool in self?.activate(tool) }
     state.capture = { [weak self] copy in self?.captureSelected(copy: copy) }
     state.dismiss = { [weak self] in self?.dismissLastTool() }
-    NotificationCenter.default.addObserver(
+    screenObserver = NotificationCenter.default.addObserver(
       forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
     ) { [weak self] _ in
       Task { @MainActor in self?.rebuild() }
     }
   }
+  func stop() {
+    if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
+    if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
+    if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+    localMouseMonitor = nil
+    globalMouseMonitor = nil
+    screenObserver = nil
+    state.hide()
+    for window in windows { window.close() }
+    windows.removeAll()
+  }
+
   func activate(_ tool: DesignTool, screenTemplate: ScreenTemplate = .standardPhone) {
+    state.pendingLoupe?.cancel()
+    if tool == .loupe && !state.loupe {
+      permission.refresh()
+      guard permission.granted else {
+        state.tool = tool
+        requestCapture()
+        return
+      }
+    }
+    present(tool, screenTemplate: screenTemplate)
+  }
+
+  private func present(_ tool: DesignTool, screenTemplate: ScreenTemplate = .standardPhone) {
     if tool == .loupe || tool == .crosshair {
       state.tool = tool
       if tool == .loupe {
-        ScreenRecordingPermission.shared.refresh()
-        guard ScreenRecordingPermission.shared.granted else {
-          requestCapture()
-          return
-        }
         state.loupe.toggle()
       } else {
         state.crosshair.toggle()
@@ -582,15 +647,14 @@ final class DesignToolsController {
     alert.messageText = "Allow Screen Recording for Loupe"
     alert.informativeText =
       "Loupe reads screen pixels to magnify and sample colors. Other design markers work without access."
-    alert.addButton(withTitle: ScreenRecordingPermission.shared.buttonTitle)
+    alert.addButton(withTitle: permission.buttonTitle)
     alert.addButton(withTitle: "Cancel")
-    if alert.runModal() == .alertFirstButtonReturn {
-      if ScreenRecordingPermission.shared.hasRequested {
-        ScreenRecordingPermission.shared.openSettings()
+    if presentAlert(alert) == .alertFirstButtonReturn {
+      if permission.hasRequested {
+        permission.openSettings()
       } else {
-        Task {
-          await ScreenRecordingPermission.shared.request()
-          if ScreenRecordingPermission.shared.granted { self.activate(.loupe) }
+        state.pendingLoupe = permission.requestForTool { [weak self] in
+          self?.present(.loupe)
         }
       }
     }
@@ -723,34 +787,30 @@ final class DesignToolsController {
       state.loupe || screenPreview
       || (state.editing && NSEvent.modifierFlags.contains(.control))
     guard needsPixels, !capturing, Date().timeIntervalSince(lastCapture) > 0.25,
-      ScreenRecordingPermission.shared.granted
+      permission.granted
     else { return }
     capturing = true
     lastCapture = Date()
     captureTask = Task { [weak self] in
       defer { self?.capturing = false }
       do {
-        let frames = try await ScreenSnapshot.capture()
+        guard let captureScreens = self?.captureScreens else { return }
+        let frames = try await captureScreens()
         guard !Task.isCancelled, let self, self.state.isActive else { return }
         self.snapshots = frames
       } catch { /* A transient capture failure keeps the last frame. */  }
     }
   }
-  private func followWindows() {
+  func followWindows() {
     guard state.visible,
       state.markers.contains(where: { $0.attachedWindow != nil && $0.isVisible }),
-      ScreenRecordingPermission.shared.granted,
-      let list = CGWindowListCopyWindowInfo(
-        [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+      state.windowSystem.permission.granted
     else { return }
+    let windows = state.windowSystem.onScreen()
     var result = state.markers
     for index in result.indices {
       guard result[index].isVisible, let id = result[index].attachedWindow,
-        let info = list.first(where: {
-          ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id
-        }),
-        let dictionary = info[kCGWindowBounds as String] as? [String: Any],
-        let rect = CGRect(dictionaryRepresentation: dictionary as CFDictionary)
+        let rect = windows[id]?.bounds
       else { continue }
       let displays = NSScreen.screens.map { screen in
         let id = DesignTools.displayID(screen)
@@ -770,14 +830,14 @@ final class DesignToolsController {
   }
   private func captureSelected(copy: Bool) {
     guard let marker = state.selected else { return }
-    ScreenRecordingPermission.shared.refresh()
-    guard ScreenRecordingPermission.shared.granted else {
+    permission.refresh()
+    guard permission.granted else {
       state.error = "Allow Screen Recording in Settings → Permissions to capture a marker."
       return
     }
     Task {
       do {
-        let frames = try await ScreenSnapshot.capture()
+        let frames = try await captureScreens()
         guard var snapshot = frames[marker.display] else {
           throw ScreenshotExport.ExportError.noCapture
         }
@@ -788,8 +848,7 @@ final class DesignToolsController {
               image: image, pixels: pixels, scaleX: snapshot.scaleX, scaleY: snapshot.scaleY)
           }
         }
-        _ = try ScreenshotExport.export(
-          snapshot: snapshot, region: marker.rect, copy: copy, togglePadding: false)
+        try export(snapshot, marker.rect, copy)
       } catch { state.error = error.localizedDescription }
     }
   }

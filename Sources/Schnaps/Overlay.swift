@@ -62,6 +62,7 @@ final class MeasurementView: NSView {
     private enum DragMode { case create, move, resize(fixed: CGPoint, grabbed: CGPoint) }
     private static let dragThreshold: CGFloat = 2
     private var dragMode = DragMode.create
+    private let pasteboard: NSPasteboard
     private var unit: MeasurementUnit = .points
     private(set) var mode: MeasurementMode
     private var tolerance: Int
@@ -101,7 +102,8 @@ final class MeasurementView: NSView {
 
     init(frame: CGRect, scale: CGFloat, snapshot: ScreenSnapshot?, mode: MeasurementMode,
          freeze: Bool = UserDefaults.standard.bool(forKey: PreferenceKey.freezeScreen),
-         areaDetection: AreaDetection = AreaDetection()) {
+         areaDetection: AreaDetection = AreaDetection(), pasteboard: NSPasteboard = .general) {
+        self.pasteboard = pasteboard
         self.scale = scale
         self.freeze = freeze
         self.snapshot = snapshot
@@ -650,15 +652,15 @@ final class MeasurementView: NSView {
     private func copyDimensions(css: Bool) {
         guard let rect = selection ?? (heldDimensions ?? liveDimensions)?.rect ?? pinned.last else {
             if let distance = pinnedDistances.last {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(distancePresentation.distance(distance.length, scale: scale), forType: .string)
+                pasteboard.clearContents()
+                pasteboard.setString(distancePresentation.distance(distance.length, scale: scale), forType: .string)
                 flash("Distance copied")
             } else { flash("Move the pointer or drag a region first") }
             return
         }
         let value = presentation.clipboard(rect, scale: scale, forceCSS: css)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString(value, forType: .string)
         flash("Copied  \(value)")
     }
     private func captureScreenshot(copy: Bool, togglePadding: Bool) {

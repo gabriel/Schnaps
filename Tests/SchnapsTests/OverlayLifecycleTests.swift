@@ -196,6 +196,27 @@ extension OverlayStartupTests {
         #expect(view.labelControls().isEmpty)
     }
 
+    @Test(arguments: [true, false])
+    func dimensionsStartsOnlyIfStillRequested(switchTools: Bool) async throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var gate: CheckedContinuation<Void, Never>?
+        let permission = ScreenRecordingPermission(defaults: defaults, preflight: { false },
+            requestAccess: { await withCheckedContinuation { gate = $0 } })
+        let overlay = OverlayController(canCapture: { false })
+        defer { overlay.stop() }
+        overlay.requestDimensions(using: permission)
+        for _ in 0..<100 where gate == nil { try await Task.sleep(for: .milliseconds(5)) }
+        let pending = try #require(gate)
+        if switchTools { overlay.stop() }
+        pending.resume()
+        for _ in 0..<100 where permission.requesting { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(permission.granted)
+        #expect(overlay.isActive == !switchTools)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SCHNAPS_TEST_WINDOW_SERVER"] == "1"),
           .timeLimit(.minutes(1)))
     func windowServerCopyStressKeepsOldRulerPixelsOffTheDisplayAndOutOfTheExport() async throws {
@@ -298,5 +319,75 @@ extension OverlayStartupTests {
             timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: key,
             charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
         window.measurementView.keyDown(with: event)
+    }
+}
+
+extension OverlayStartupTests {
+    @Test(.timeLimit(.minutes(1)))
+    func captureAndSaveFailuresKeepSelectionForRetry() async throws {
+        _ = NSApplication.shared
+        let defaults = UserDefaults.standard
+        let previousFreeze = defaults.object(forKey: PreferenceKey.freezeScreen)
+        defaults.set(false, forKey: PreferenceKey.freezeScreen)
+        defer { defaults.set(previousFreeze, forKey: PreferenceKey.freezeScreen) }
+        let screen = try #require(NSScreen.screens.first)
+        let display = DesignTools.displayID(screen)
+        let fixture = try testSnapshot()
+        var writes = 0
+        var attempts = 0
+        let region = CGRect(x: 10, y: 30, width: 70, height: 80)
+        let controller = OverlayController(captureScreens: {
+            attempts += 1
+            switch attempts {
+            case 1: throw CocoaError(.fileReadNoPermission)
+            case 2: return [:]
+            default: return [display: fixture]
+            }
+        }, canCapture: { true }, exportScreenshot: { _, rect, copy, _ in
+            #expect(rect == region && !copy)
+            writes += 1
+            if writes == 1 { throw CocoaError(.fileWriteOutOfSpace) }
+        })
+        defer { controller.stop() }
+        controller.toggle(mode: .area)
+        let window = try #require(controller.windows.first { $0.displayID == display })
+        let view = window.measurementView
+        try drawArea(region, in: window)
+        for expected in 2...4 {
+            try sendKey("p", code: 35, to: window)
+            for _ in 0..<100 where attempts < expected { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(attempts == expected)
+            if expected < 4 {
+                #expect(controller.isActive && !view.isPresentationSuppressed)
+                #expect(view.selection == region)
+            }
+        }
+        #expect(writes == 2 && !controller.isActive)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func liveFramesRecoverAfterTransientCaptureError() async throws {
+        _ = NSApplication.shared
+        let defaults = UserDefaults.standard
+        let previousFreeze = defaults.object(forKey: PreferenceKey.freezeScreen)
+        defaults.set(false, forKey: PreferenceKey.freezeScreen)
+        defer { defaults.set(previousFreeze, forKey: PreferenceKey.freezeScreen) }
+        let id = DesignTools.displayID(try #require(NSScreen.screens.first))
+        let first = try testSnapshot()
+        let next = try testSnapshot(scale: 2)
+        var attempts = 0
+        let controller = OverlayController(captureScreens: {
+            attempts += 1
+            if attempts == 2 { throw CocoaError(.fileReadUnknown) }
+            return [id: attempts == 1 ? first : next]
+        }, canCapture: { true })
+        defer { controller.stop() }
+        controller.toggle(mode: .findDimensions)
+        let window = try #require(controller.windows.first { $0.displayID == id })
+        window.measurementView.initializePointer(at: CGPoint(x: window.frame.midX, y: window.frame.midY))
+        for _ in 0..<200 where attempts < 3 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(attempts >= 3)
+        #expect(window.measurementView.captureSnapshot?.scaleX == 2)
+        #expect(controller.isActive)
     }
 }

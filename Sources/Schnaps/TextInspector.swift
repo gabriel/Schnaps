@@ -80,7 +80,7 @@ enum CharacterPalette {
 }
 
 @MainActor
-private final class TextInspectorSession: ObservableObject {
+final class TextInspectorSession: ObservableObject {
   static let shared = TextInspectorSession()
   @Published var input = ""
   @Published var output = ""
@@ -88,9 +88,86 @@ private final class TextInspectorSession: ObservableObject {
   @Published var query = ""
   @Published var fontName = "Helvetica Neue"
   @Published var fontSize = 32.0
+  @Published private(set) var error: String?
+  @Published private(set) var fileError: String?
+  @Published private(set) var favorites: [String]
+  @Published private(set) var favoriteFonts: [String: String]
+  private let defaults: UserDefaults
+  private let dialogs: FileDialogs
+  private let pasteboard: NSPasteboard
+
+  init(defaults: UserDefaults = .standard, dialogs: FileDialogs = FileDialogs(),
+       pasteboard: NSPasteboard = .general) {
+    self.defaults = defaults
+    self.dialogs = dialogs
+    self.pasteboard = pasteboard
+    favorites = defaults.stringArray(forKey: "characterPalette") ?? []
+    favoriteFonts = defaults.dictionary(forKey: "characterPaletteFonts") as? [String: String] ?? [:]
+  }
+
+  func encode() {
+    output = TextCodec.encode(input, as: format)
+    error = nil
+  }
+
+  func decode() {
+    do {
+      output = try TextCodec.decode(input, from: format)
+      error = nil
+    } catch {
+      output = ""
+      self.error = error.localizedDescription
+    }
+  }
+
+  func repair() {
+    if let repaired = TextCodec.repairMojibake(input) {
+      output = repaired
+      error = nil
+    } else {
+      output = ""
+      error = "No Windows-1252 / UTF-8 mismatch found."
+    }
+  }
+
+  func copyResult() {
+    guard !output.isEmpty else { return }
+    pasteboard.clearContents()
+    pasteboard.setString(output, forType: .string)
+  }
+
+  func openTextFile() {
+    let panel = NSOpenPanel()
+    panel.allowsMultipleSelection = false
+    guard let url = dialogs.choose(panel) else { return }
+    do {
+      let data = try FileDialogs.readSmallFile(url)
+      guard let text = String(data: data, encoding: .utf8) else {
+        throw TextCodecError.invalid("Choose a UTF-8 text file up to 1 MB.")
+      }
+      input = text
+      fileError = nil
+    } catch { fileError = error.localizedDescription }
+  }
+
+  func saveCharacters() {
+    CharacterPalette.add(input, font: fontName, favorites: &favorites, fonts: &favoriteFonts)
+    persistCharacters()
+  }
+
+  func removeCharacter(_ value: String) {
+    favorites.removeAll { $0 == value }
+    favoriteFonts.removeValue(forKey: value)
+    persistCharacters()
+  }
+
+  private func persistCharacters() {
+    defaults.set(favorites, forKey: "characterPalette")
+    defaults.set(favoriteFonts, forKey: "characterPaletteFonts")
+  }
 }
 
-private enum TextPane: String, CaseIterable {
+enum TextPane: String, CaseIterable {
   case convert = "Convert"
   case unicode = "Unicode"
   case characters = "Characters"
@@ -110,15 +187,15 @@ private enum TextPane: String, CaseIterable {
 
 struct TextInspectorView: View {
   @State private var pane: TextPane? = .convert
-  @ObservedObject private var session = TextInspectorSession.shared
-  @State private var fileError: String?
-  @State private var error: String?
+  @ObservedObject private var session: TextInspectorSession
   @State private var matches: [UnicodeMatch] = []
   @State private var searching = false
-  @State private var favorites: [String] =
-    UserDefaults.standard.stringArray(forKey: "characterPalette") ?? []
-  @State private var favoriteFonts: [String: String] =
-    UserDefaults.standard.dictionary(forKey: "characterPaletteFonts") as? [String: String] ?? [:]
+
+  init(session: TextInspectorSession = .shared, pane: TextPane = .convert) {
+    self.session = session
+    _pane = State(initialValue: pane)
+  }
+
   @State private var foreground = Color.primary
   @State private var background = Color(nsColor: .textBackgroundColor)
   private var font: NSFont {
@@ -139,12 +216,12 @@ struct TextInspectorView: View {
         SettingsForm {
           Section {
             editor($session.input, label: "Input text")
-            if let fileError { Text(fileError).foregroundStyle(.red) }
+            if let fileError = session.fileError { Text(fileError).foregroundStyle(.red) }
           } header: {
             HStack {
               Text("Input text")
               Spacer()
-              Button(action: openTextFile) {
+              Button(action: session.openTextFile) {
                 Label("Open File…", systemImage: "folder")
               }
               .buttonStyle(.link)
@@ -186,53 +263,21 @@ struct TextInspectorView: View {
         ForEach(TextEncodingFormat.allCases, id: \.self) { Text($0.rawValue).tag($0) }
       }
       HStack {
-        Button("Encode") {
-          session.output = TextCodec.encode(session.input, as: session.format)
-          error = nil
-        }
-        Button("Decode") {
-          do {
-            session.output = try TextCodec.decode(session.input, from: session.format)
-            error = nil
-          } catch { self.error = error.localizedDescription }
-        }
+        Button("Encode", action: session.encode)
+        Button("Decode", action: session.decode)
         Spacer()
-        Button("Repair UTF-8") {
-          if let repaired = TextCodec.repairMojibake(session.input) {
-            session.output = repaired
-            error = nil
-          } else {
-            error = "No Windows-1252 / UTF-8 mismatch found."
-          }
-        }
+        Button("Repair UTF-8", action: session.repair)
       }
-      if let error { Text(error).foregroundStyle(.red) }
+      if let error = session.error { Text(error).foregroundStyle(.red) }
     }
     Section("Result") {
       editor($session.output, label: "Converted text")
       HStack {
-        Button("Copy Result") {
-          NSPasteboard.general.clearContents()
-          NSPasteboard.general.setString(session.output, forType: .string)
-        }
+        Button("Copy Result", action: session.copyResult)
         Button("Use Result") { session.input = session.output }
       }
       .disabled(session.output.isEmpty)
     }
-  }
-
-  private func openTextFile() {
-    let panel = NSOpenPanel()
-    panel.allowsMultipleSelection = false
-    guard panel.runModal() == .OK, let url = panel.url else { return }
-    do {
-      let data = try Data(contentsOf: url)
-      guard data.count <= 1_000_000, let text = String(data: data, encoding: .utf8) else {
-        throw TextCodecError.invalid("Choose a UTF-8 text file up to 1 MB.")
-      }
-      session.input = text
-      fileError = nil
-    } catch { fileError = error.localizedDescription }
   }
 
   private var unicodeSearch: some View {
@@ -321,31 +366,21 @@ struct TextInspectorView: View {
 
   private var palette: some View {
     Section("Saved characters") {
-      Button("Save Input to Palette") {
-        CharacterPalette.add(session.input, font: session.fontName, favorites: &favorites,
-                             fonts: &favoriteFonts)
-        UserDefaults.standard.set(favoriteFonts, forKey: "characterPaletteFonts")
-        UserDefaults.standard.set(favorites, forKey: "characterPalette")
-      }
-      .disabled(session.input.isEmpty)
-      if favorites.isEmpty {
+      Button("Save Input to Palette", action: session.saveCharacters)
+        .disabled(session.input.isEmpty)
+      if session.favorites.isEmpty {
         Text("Save characters from the input to reuse them here.").foregroundStyle(.secondary)
       }
-      ForEach(favorites, id: \.self) { value in
+      ForEach(session.favorites, id: \.self) { value in
         HStack {
           Button {
             session.input += value
-            if let family = favoriteFonts[value] { session.fontName = family }
+            if let family = session.favoriteFonts[value] { session.fontName = family }
           } label: {
-            Text(value).font(favoriteFonts[value].map { Font.custom($0, size: 18) } ?? .body)
+            Text(value).font(session.favoriteFonts[value].map { Font.custom($0, size: 18) } ?? .body)
           }
           Spacer()
-          Button("Remove") {
-            favorites.removeAll { $0 == value }
-            favoriteFonts.removeValue(forKey: value)
-            UserDefaults.standard.set(favorites, forKey: "characterPalette")
-            UserDefaults.standard.set(favoriteFonts, forKey: "characterPaletteFonts")
-          }
+          Button("Remove") { session.removeCharacter(value) }
         }
       }
     }

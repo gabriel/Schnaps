@@ -139,7 +139,7 @@ struct ShortcutEditor: View {
     }
 }
 
-private struct ShortcutRecordingSheet: View {
+struct ShortcutRecordingSheet: View {
     let action: ShortcutAction
     @ObservedObject var settings: ShortcutSettings
     var close: () -> Void
@@ -170,7 +170,7 @@ private struct ShortcutRecordingSheet: View {
     }
 }
 
-private struct ShortcutKeyCapture: NSViewRepresentable {
+struct ShortcutKeyCapture: NSViewRepresentable {
     var record: (NSEvent) -> Void
     func makeNSView(context: Context) -> KeyView { let view = KeyView(); view.record = record; return view }
     func updateNSView(_ view: KeyView, context: Context) { view.record = record }

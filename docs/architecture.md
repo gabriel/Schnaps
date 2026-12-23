@@ -27,7 +27,13 @@ Detection is contrast-based, not semantic object recognition. Complex imagery an
 
 ## Validation
 
-Swift Testing covers reverse drags, clipping, constrained squares, Retina units, movement bounds, image orientation, channel conversion, tolerance, invalid buffers, gap measurements, one-pixel features, object bounds, disconnected details, and shadow exclusion. Lifecycle stress tests cover repeated tool switches and copies, stale capture completions, and window cleanup. To run the native check against the WindowServer with Screen Recording permission, run `SCHNAPS_TEST_WINDOW_SERVER=1 swift test --filter windowServerCopyStress`. It draws a ruler over a test window and checks the captured pixels and displayed windows after copy in both freeze modes. Run `SCHNAPS_TEST_WINDOW_SERVER=1 swift test` to also exercise live window preview against a changing test panel and full-page PNG and PDF export against an offline WebKit fixture.
+Swift Testing covers reverse drags, clipping, constrained squares, Retina units, movement bounds, image orientation, channel conversion, tolerance, invalid buffers, gap measurements, one-pixel features, object bounds, disconnected details, and shadow exclusion. Lifecycle stress tests cover repeated tool switches and copies, stale capture completions, and window cleanup. To run the native check against the WindowServer with Screen Recording permission, run `SCHNAPS_TEST_WINDOW_SERVER=1 swift test --filter windowServerCopyStress`. It draws a ruler over a test window and checks the captured pixels and displayed windows after copy in both freeze modes.
+
+### Measuring coverage
+
+Run `mise run coverage` or `sh Scripts/test-coverage.sh` for the default suite. The report uses the instrumented app executable and SwiftPM’s merged test profile. It includes every Swift file in `Sources/` and excludes tests and third-party dependencies. The Lines column measures executed source lines. It doesn't indicate that every control or combination of settings has been exercised.
+
+For the full local pass, run `SCHNAPS_TEST_WINDOW_SERVER=1 sh Scripts/test-coverage.sh` from an interactive macOS session with Screen Recording access. It briefly presents test windows, launches the app delegate inside the test host, checks live and frozen captures, and saves an offline WebKit fixture as PNG and PDF. The tests use temporary files and private pasteboards. They simulate login approval, permission decisions, shortcut conflicts, update settings, inaccessible windows, and capture and write failures without changing system permissions or resizing other apps.
 
 ## Design tools
 

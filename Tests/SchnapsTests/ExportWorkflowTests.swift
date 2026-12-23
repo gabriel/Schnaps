@@ -150,3 +150,69 @@ struct ExportWorkflowTests {
     }
   }
 }
+
+extension ExportWorkflowTests {
+  @Test func dialogCancellationConfirmationAndFileSelection() throws {
+    try withWorkspace { defaults, folder in
+      let board = NSPasteboard.withUniqueName()
+      defer { board.releaseGlobally() }
+      var chosen: URL?
+      var confirm = false
+      var suggested = [String]()
+      let dialogs = FileDialogs(choose: { panel in
+        if !(panel is NSOpenPanel) { suggested.append(panel.nameFieldStringValue) }
+        return chosen
+      }, confirm: { _ in confirm ? .alertSecondButtonReturn : .alertFirstButtonReturn })
+      let tools = DesignTools(defaults: defaults, imageFolder: folder, dialogs: dialogs, pasteboard: board)
+      tools.swatches = ["#010203"]
+      tools.clearPalette()
+      tools.importPalette()
+      tools.exportPalette(aco: true)
+      tools.exportLayout()
+      tools.importLayout()
+      #expect(tools.swatches == ["#010203"])
+      #expect(suggested == ["Schnaps Colors.aco", "Schnaps Layout.json"])
+      let file = folder.appendingPathComponent("palette.json")
+      chosen = file
+      tools.exportPalette(aco: false)
+      confirm = true
+      tools.clearPalette()
+      #expect(tools.swatches.isEmpty)
+      tools.importPalette()
+      #expect(tools.swatches == ["#010203"])
+      try Data("[\"#FA00ZZ\"]".utf8).write(to: file)
+      tools.importPalette()
+      #expect(tools.error != nil && tools.swatches == ["#010203"])
+      tools.error = nil
+      chosen = folder.appendingPathComponent("layout.json")
+      tools.add(.overlay)
+      tools.exportLayout()
+      tools.removeAllMarkers()
+      tools.importLayout()
+      #expect(tools.selected?.tool == .overlay)
+      tools.chooseImage(clipboard: true)
+      #expect(tools.error != nil && tools.selected?.imageName == nil)
+      let png = try ScreenshotExport.encoded(testSnapshot().image, format: "png")
+      let imageURL = folder.appendingPathComponent("image.png")
+      try png.write(to: imageURL)
+      chosen = imageURL
+      tools.chooseImage()
+      let first = try #require(tools.selected?.imageName)
+      board.setData(png, forType: .png)
+      tools.chooseImage(clipboard: true)
+      #expect(tools.selected?.imageName != first)
+      let preview = ImagePreview(pasteboard: board, dialogs: dialogs)
+      defer { preview.setLive(false) }
+      preview.chooseFile()
+      #expect(preview.source == .file && preview.image != nil)
+      tools.copyColor()
+      #expect(board.data(forType: .png) != nil)
+      tools.colorSample = InspectorColor(hex: "#FF0000")
+      tools.colorValue = "#FF0000"
+      tools.saveColor()
+      tools.copyColor()
+      #expect(board.string(forType: .string) == "#FF0000")
+      #expect(tools.swatches.last == "#FF0000")
+    }
+  }
+}
