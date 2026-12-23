@@ -395,7 +395,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         overlay.toggle(mode: mode)
     }
 
-    @objc private func screensChanged() { overlay.stop() }
+    @objc private func screensChanged() {
+        // Only an existing canvas has stale geometry. A pending permission
+        // request builds its windows from the current screens on activation.
+        if overlay.isActive { overlay.stop() }
+    }
     @objc private func about() {
         settingsNavigation.pane = .about
         showSettings()

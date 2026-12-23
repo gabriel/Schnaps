@@ -131,6 +131,9 @@ extension OverlayStartupTests {
         #expect(!overlay.isActive)
         answer = .alertFirstButtonReturn
         try run("Find Dimensions", in: status.menu)
+        // Opening Settings can change the Dock and the available screen frame
+        // before the consent task gets its first turn on the main actor.
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: app)
         for _ in 0..<50 where !permission.hasRequested { try await Task.sleep(for: .milliseconds(10)) }
         #expect(permission.hasRequested && !overlay.isActive)
         try run("Find Dimensions", in: status.menu)
