@@ -1,37 +1,41 @@
 import Foundation
 import MeasurementCore
 
-@MainActor
 enum TextCommandLine {
   static func runIfRequested() -> Bool {
-    guard CommandLine.arguments.dropFirst().first == "--convert" else { return false }
+    guard let status = run(arguments: Array(CommandLine.arguments.dropFirst()),
+                           input: .standardInput, output: .standardOutput, errorOutput: .standardError)
+    else { return false }
+    if status != 0 { exit(status) }
+    return true
+  }
+
+  /// A nil result hands control back to the graphical app.
+  static func run(arguments: [String], input: FileHandle, output: FileHandle,
+                  errorOutput: FileHandle) -> Int32? {
+    guard arguments.first == "--convert" else { return nil }
+    let formats: [String: TextEncodingFormat] = [
+      "plain": .plain, "html": .html, "url": .url, "c": .cString, "bytes": .bytes,
+      "nsdata": .nsData, "names": .named,
+    ]
+    guard let name = arguments.dropFirst().first, let format = formats[name] else {
+      errorOutput.write(Data(
+        "Usage: Schnaps --convert plain|html|url|c|bytes|nsdata|names [--decode] [text]; omitted text reads stdin.\n".utf8))
+      return 2
+    }
+    let values = arguments.dropFirst(2)
+    let decode = values.first == "--decode"
+    let payload = values.dropFirst(decode ? 1 : 0)
+    let text = payload.isEmpty
+      ? String(decoding: input.readDataToEndOfFile(), as: UTF8.self)
+      : payload.joined(separator: " ")
     do {
-      let args = Array(CommandLine.arguments.dropFirst(2))
-      let formats: [String: TextEncodingFormat] = [
-        "plain": .plain, "html": .html, "url": .url, "c": .cString, "bytes": .bytes,
-        "nsdata": .nsData, "names": .named,
-      ]
-      guard let name = args.first, let format = formats[name] else {
-        FileHandle.standardError.write(
-          Data(
-            "Usage: Schnaps --convert plain|html|url|c|bytes|nsdata|names [--decode] [text]; omitted text reads stdin.\n"
-              .utf8))
-        exit(2)
-      }
-      let decode = args.dropFirst().first == "--decode"
-      let values = Array(args.dropFirst(decode ? 2 : 1))
-      let text =
-        values.isEmpty
-        ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
-        : values.joined(separator: " ")
-      do {
-        print(
-          try decode ? TextCodec.decode(text, from: format) : TextCodec.encode(text, as: format))
-        return true
-      } catch {
-        FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
-        exit(1)
-      }
+      let result = try decode ? TextCodec.decode(text, from: format) : TextCodec.encode(text, as: format)
+      output.write(Data((result + "\n").utf8))
+      return 0
+    } catch {
+      errorOutput.write(Data((error.localizedDescription + "\n").utf8))
+      return 1
     }
   }
 }

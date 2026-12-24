@@ -26,6 +26,8 @@ jobs:
       - name: Check Xcode and resolve dependencies
         run: mise run setup
       - name: Test app, release tooling, and website
+        env:
+          SCHNAPS_TEST_UI: "1"
         run: mise run test
       - name: Build native application
         run: swift Scripts/build-app.swift

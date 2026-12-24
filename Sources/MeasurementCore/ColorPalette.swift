@@ -2,8 +2,9 @@ import Foundation
 
 extension InspectorColor {
   public init?(hex: String) {
-    let text = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-    guard text.count == 6, let value = UInt32(text, radix: 16) else { return nil }
+    let text = hex.dropFirst(hex.hasPrefix("#") ? 1 : 0)
+    guard text.count == 6, text.allSatisfy(\.isHexDigit), let value = UInt32(text, radix: 16)
+    else { return nil }
     self.init(
       red: Double((value >> 16) & 255) / 255, green: Double((value >> 8) & 255) / 255,
       blue: Double(value & 255) / 255)

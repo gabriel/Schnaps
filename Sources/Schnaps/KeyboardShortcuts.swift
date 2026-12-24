@@ -80,7 +80,7 @@ final class ShortcutSettings: ObservableObject {
             return "Use a letter, number, or symbol with Command, Control, or Option."
         }
         let key = binding.key.lowercased()
-        if (flags == .command && ["q", ",", "h", " ", "c", "v", "x", "a", "z", "f", "g"].contains(key))
+        if (flags == .command && ["q", "w", ",", "h", " ", "c", "v", "x", "a", "z", "f", "g"].contains(key))
             || (flags == [.command, .shift] && ["z", "g"].contains(key)) {
             return "This shortcut is reserved by macOS or Schnaps."
         }
@@ -105,7 +105,7 @@ final class ShortcutSettings: ObservableObject {
 }
 
 struct ShortcutEditor: View {
-    @ObservedObject private var settings = ShortcutSettings.shared
+    @ObservedObject var settings = ShortcutSettings.shared
     @State private var recording: ShortcutAction?
     var body: some View {
         Section {
@@ -139,7 +139,7 @@ struct ShortcutEditor: View {
     }
 }
 
-private struct ShortcutRecordingSheet: View {
+struct ShortcutRecordingSheet: View {
     let action: ShortcutAction
     @ObservedObject var settings: ShortcutSettings
     var close: () -> Void
@@ -153,8 +153,11 @@ private struct ShortcutRecordingSheet: View {
                 if event.keyCode == kVK_Escape { close(); return }
                 guard !event.isARepeat else { return }
                 let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+                // charactersIgnoringModifiers still applies Shift. Display the base
+                // key from the active layout alongside the separate Shift symbol.
+                let baseKey = flags.contains(.shift) ? event.characters(byApplyingModifiers: []) : nil
                 let binding = ShortcutBinding(keyCode: UInt32(event.keyCode), modifiers: flags.rawValue,
-                                              key: event.charactersIgnoringModifiers?.lowercased() ?? "")
+                                              key: (baseKey ?? event.charactersIgnoringModifiers ?? "").lowercased())
                 if let message = settings.set(binding, for: action) { error = message } else { close() }
             }.frame(height: 1).accessibilityHidden(true)
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
@@ -170,7 +173,7 @@ private struct ShortcutRecordingSheet: View {
     }
 }
 
-private struct ShortcutKeyCapture: NSViewRepresentable {
+struct ShortcutKeyCapture: NSViewRepresentable {
     var record: (NSEvent) -> Void
     func makeNSView(context: Context) -> KeyView { let view = KeyView(); view.record = record; return view }
     func updateNSView(_ view: KeyView, context: Context) { view.record = record }

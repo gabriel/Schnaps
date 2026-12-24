@@ -4,9 +4,15 @@ import SettingsUI
 import SwiftUI
 
 struct ToolInspectorView: View {
-  private enum Pane { case tool, workspace }
+  enum Pane { case tool, workspace }
   @State private var pane = Pane.tool
-  @ObservedObject var tools = DesignTools.shared
+  @ObservedObject var tools: DesignTools
+
+  init(tools: DesignTools = .shared, pane: Pane = .tool) {
+    self.tools = tools
+    _pane = State(initialValue: pane)
+  }
+
   @State private var preset = ScreenTemplate.standardPhone.name
   @State private var breakpoint = 960.0
   private func field(_ title: String, _ key: WritableKeyPath<DesignMarker, Double>) -> some View {
@@ -62,7 +68,7 @@ struct ToolInspectorView: View {
 
   @ViewBuilder private var toolControls: some View {
     Section {
-      SettingsPicker("Tool", selection: $tools.tool) {
+      SettingsPicker("Tool", selection: Binding(get: { tools.tool }, set: { tools.selectTool($0) })) {
         ForEach(DesignTool.allCases) { Label($0.rawValue, systemImage: $0.symbol).tag($0) }
       }
       if tools.tool != .loupe && tools.tool != .crosshair {
@@ -125,7 +131,9 @@ struct ToolInspectorView: View {
         ContentUnavailableView("No markers", systemImage: "ruler",
           description: Text("Add a marker to adjust its position, size, and style."))
       } else {
-        SettingsPicker("Selected marker", selection: $tools.selectedID) {
+        SettingsPicker("Selected marker", selection: Binding(
+          get: { tools.selectedID }, set: { tools.selectMarker($0) }
+        )) {
           Text("None").tag(UUID?.none)
           ForEach(Array(tools.markers.enumerated()), id: \.element.id) { index, marker in
             Text("\(index + 1). \(marker.tool.rawValue)").tag(Optional(marker.id))
@@ -158,7 +166,7 @@ struct ToolInspectorView: View {
         }
         field("X (pt)", \.x)
         field("Y (pt)", \.y)
-        toggle("Show marker", \.isVisible)
+        Toggle("Show marker", isOn: $tools.selectedMarkerIsShown)
         toggle("Lock position", \.locked)
         Toggle("Move matching markers together", isOn: $tools.linked)
       }
@@ -187,23 +195,8 @@ struct ToolInspectorView: View {
           field("Height (pt)", \.height)
           field("Aspect ratio (0 = free)", \.aspectRatio)
           HStack {
-            Button("Portrait / Landscape") {
-              tools.update { m in
-                let width = m.width
-                m.width = m.height
-                m.height = width
-              }
-            }
-            Button("Center on Display") {
-              if let screen = NSScreen.screens.first(where: {
-                DesignTools.displayID($0) == marker.display
-              }) {
-                tools.update {
-                  $0.x = (screen.frame.width - $0.width) / 2
-                  $0.y = (screen.frame.height - $0.height) / 2
-                }
-              }
-            }
+            Button("Portrait / Landscape", action: tools.swapOrientation)
+            Button("Center on Display", action: tools.centerSelectedMarker)
           }
         }
         if marker.tool == .screens { screens }
@@ -243,10 +236,7 @@ struct ToolInspectorView: View {
           selection: Binding(
             get: { Color(nsColor: NSColor(schnapsHex: marker.color) ?? .systemBlue) },
             set: { color in
-              guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
-              let hex = String(
-                format: "%02X%02X%02XFF", Int((rgb.redComponent * 255).rounded()),
-                Int((rgb.greenComponent * 255).rounded()), Int((rgb.blueComponent * 255).rounded()))
+              let hex = NSColor(color).withAlphaComponent(1).schnapsHex
               tools.update { $0.color = hex }
             }), supportsOpacity: false)
       }
@@ -295,25 +285,14 @@ struct ToolInspectorView: View {
       }
       Button("Remove Image") { tools.update { $0.imageName = nil } }
       SettingsPicker("Breakpoint", selection: $breakpoint) {
-        ForEach([320.0, 375, 393, 768, 960, 1024, 1280, 1440], id: \.self) {
+        ForEach(BrowserPreview.breakpoints, id: \.self) {
           Text("\(Int($0)) pt").tag($0)
         }
       }
-      Button("Apply Breakpoint") {
-        if tools.selected?.attachedWindow != nil {
-          tools.resizeAttachedWindow(width: breakpoint)
-        } else {
-          tools.update { $0.width = breakpoint }
-        }
-      }
+      Button("Apply Breakpoint") { tools.applyBreakpoint(breakpoint) }
       Button("Next Breakpoint") {
-        let sizes = [320.0, 375, 393, 768, 960, 1024, 1280, 1440]
-        breakpoint = sizes.first(where: { $0 > breakpoint }) ?? sizes[0]
-        if tools.selected?.attachedWindow != nil {
-          tools.resizeAttachedWindow(width: breakpoint)
-        } else {
-          tools.update { $0.width = breakpoint }
-        }
+        breakpoint = BrowserPreview.nextBreakpoint(after: breakpoint)
+        tools.applyBreakpoint(breakpoint)
       }
     }
   }
@@ -373,10 +352,7 @@ struct ToolInspectorView: View {
       Section("Palette") {
         ForEach(tools.swatches, id: \.self) { hex in
           LabeledContent {
-            Button(hex) {
-              NSPasteboard.general.clearContents()
-              NSPasteboard.general.setString(hex, forType: .string)
-            }
+            Button(hex) { tools.copyColorValue(hex) }
           } label: {
             Color(nsColor: NSColor(schnapsHex: hex + "FF") ?? .clear).frame(width: 24, height: 16)
               .accessibilityLabel(hex)

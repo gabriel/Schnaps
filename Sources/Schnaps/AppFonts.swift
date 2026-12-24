@@ -3,10 +3,11 @@ import Foundation
 
 @MainActor
 enum AppFonts {
-  static func install() {
-    guard let url = Bundle.main.url(forResource: "FontAwesome", withExtension: "otf") else {
-      return
+  @discardableResult
+  static func install(in bundle: Bundle = .main) -> Bool {
+    guard let url = bundle.url(forResource: "FontAwesome", withExtension: "otf") else {
+      return false
     }
-    CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+    return CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
   }
 }

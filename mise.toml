@@ -37,3 +37,7 @@ run = [
   "node --check website/dist/site.js",
   "node --test website/tests/*.test.mjs",
 ]
+
+[tasks.coverage]
+description = "Test and report line coverage for the app and MeasurementCore"
+run = "sh Scripts/test-coverage.sh"

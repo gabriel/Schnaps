@@ -34,6 +34,7 @@ final class OverlayController: NSObject {
         }
     }
 
+    private var pendingActivation: Task<Void, Never>?
     private var session: Session?
     private var pins: [MeasurementMode: [CGDirectDisplayID: Pins]] = [:]
     private let captureScreens: @MainActor () async throws -> [CGDirectDisplayID: ScreenSnapshot]
@@ -64,6 +65,13 @@ final class OverlayController: NSObject {
 
     @objc private func preferencesChanged() {
         for window in windows { window.measurementView.synchronizePreferences() }
+    }
+
+    func requestDimensions(using permission: ScreenRecordingPermission) {
+        pendingActivation?.cancel()
+        pendingActivation = permission.requestForTool { [weak self] in
+            self?.toggle(mode: .findDimensions)
+        }
     }
 
     func toggle(mode: MeasurementMode = .area) {
@@ -168,6 +176,8 @@ final class OverlayController: NSObject {
     func stop() { stop(restoreFocus: true) }
 
     private func stop(restoreFocus: Bool) {
+        pendingActivation?.cancel()
+        pendingActivation = nil
         guard let session else { return }
         self.session = nil
         session.initialCapture?.cancel()
@@ -263,25 +273,17 @@ final class OverlayController: NSObject {
                     guard let frame = frames[displayID] else { throw ScreenshotExport.ExportError.noCapture }
                     snapshot = frame
                 }
+                guard let self, let session, self.session === session, !Task.isCancelled else { return }
+                try self.exportScreenshot(snapshot, region, copy, togglePadding)
+                session.export = nil
+                self.stop()
             } catch {
                 guard let self, let session, self.session === session, !Task.isCancelled else { return }
+                // A failed write should be as retryable as a failed capture.
                 session.export = nil
                 window?.measurementView.reportScreenshotError(error.localizedDescription)
                 session.setPresentationSuppressed(false)
                 self.startLiveCapture(in: session)
-                return
-            }
-
-            guard let self, let session, self.session === session, !Task.isCancelled else { return }
-            session.export = nil
-            self.stop()
-            do {
-                try self.exportScreenshot(snapshot, region, copy, togglePadding)
-            } catch {
-                let alert = NSAlert()
-                alert.messageText = L("Screenshot failed")
-                alert.informativeText = error.localizedDescription
-                alert.runModal()
             }
         }
     }

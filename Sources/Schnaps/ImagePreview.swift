@@ -12,7 +12,12 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
     didSet { if source != oldValue { setLive(live) } }
   }
   @Published var windowID: UInt32? {
-    didSet { if windowID != oldValue, source == .window { setLive(live) } }
+    didSet {
+      guard windowID != oldValue, source == .window else { return }
+      image = nil
+      error = nil
+      setLive(live && windowID != nil)
+    }
   }
   @Published var displayID: UInt32 = 0
   @Published private(set) var live = false
@@ -22,11 +27,15 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
   private var fileDate: Date?
   private var generation = UUID()
   private var clipboardChangeCount: Int?
+  private let dialogs: FileDialogs
   private let pasteboard: NSPasteboard
   private let captureWindow: @MainActor (UInt32) async throws -> NSImage
 
-  init(pasteboard: NSPasteboard = .general,
-       captureWindow: @escaping @MainActor (UInt32) async throws -> NSImage = ImagePreview.captureWindow) {
+  init(pasteboard: NSPasteboard = .general, dialogs: FileDialogs = FileDialogs(),
+       captureWindow: @escaping @MainActor (UInt32) async throws -> NSImage = {
+         try await ImagePreview.captureWindow($0, permission: .shared)
+       }) {
+    self.dialogs = dialogs
     self.pasteboard = pasteboard
     self.captureWindow = captureWindow
     super.init()
@@ -57,21 +66,28 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
     let panel = NSOpenPanel()
     panel.allowedContentTypes = [.image, .pdf]
     panel.allowsMultipleSelection = false
-    if panel.runModal() == .OK, let url = panel.url {
-      file = url
-      fileDate = nil
-      source = .file
-      readFile()
-      setLive(true)
+    if let url = dialogs.choose(panel) {
+      openFile(url)
     }
   }
-  private func readFile() {
-    guard let file else { return }
+  func openFile(_ url: URL) {
+    file = url
+    fileDate = nil
+    source = .file
+    readFile()
+    setLive(true)
+  }
+  func readFile() {
+    guard var file else { return }
+    // A URL from the open panel can retain the previous file's resource values.
+    file.removeAllCachedResourceValues()
     guard
       let properties = try? file.resourceValues(forKeys: [
         .fileSizeKey, .contentModificationDateKey,
       ]), (properties.fileSize ?? 0) <= 64_000_000
     else {
+      image = nil
+      fileDate = nil
       error = "Choose an image or PDF up to 64 MB."
       return
     }
@@ -92,6 +108,8 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
     if image == nil { error = "The clipboard does not contain an image." } else { error = nil }
   }
   func previewWindow() {
+    guard windowID != nil else { return }
+    if source != .window { image = nil; error = nil }
     source = .window
     setLive(true)
   }
@@ -126,17 +144,19 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
       error = nil
     } catch {
       guard !Task.isCancelled, generation == token else { return }
+      image = nil
       self.error = error.localizedDescription
       setLive(false)
     }
   }
-  private static func captureWindow(_ windowID: UInt32) async throws -> NSImage {
-    ScreenRecordingPermission.shared.refresh()
-    guard ScreenRecordingPermission.shared.granted else {
+  static func captureWindow(_ windowID: UInt32, permission: ScreenRecordingPermission) async throws -> NSImage {
+    permission.refresh()
+    guard permission.granted else {
       throw PreviewError.permissionDenied
     }
+    // Match the window picker. WindowServer can retain a closed window's last frame.
     let content = try await SCShareableContent.excludingDesktopWindows(
-      true, onScreenWindowsOnly: false)
+      true, onScreenWindowsOnly: true)
     try Task.checkCancellation()
     guard let source = content.windows.first(where: { $0.windowID == windowID }) else {
       throw PreviewError.windowClosed
@@ -157,7 +177,7 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
       case .permissionDenied:
         "Allow Screen Recording in Settings → Permissions to preview a window."
       case .windowClosed:
-        "The selected window has closed."
+        "The selected window is no longer on screen."
       }
     }
   }
@@ -171,7 +191,7 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
     window?.setFrame(screen.visibleFrame.insetBy(dx: 40, dy: 40), display: true)
   }
 }
-private struct ImagePreviewView: View {
+struct ImagePreviewView: View {
   @ObservedObject var model: ImagePreview
   @ObservedObject var tools = DesignTools.shared
   var body: some View {
@@ -180,6 +200,7 @@ private struct ImagePreviewView: View {
         Button("Open File…", action: model.chooseFile)
         Button("Paste Image", action: model.paste)
         Toggle("Live", isOn: Binding(get: { model.live }, set: { model.setLive($0) }))
+          .disabled(model.source == .window && model.windowID == nil)
         Spacer()
         Picker("Display", selection: $model.displayID) {
           ForEach(NSScreen.screens, id: \.self) {

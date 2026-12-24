@@ -126,7 +126,9 @@ enum MeasurementPreferences {
 
 extension NSColor {
     convenience init?(schnapsHex: String) {
-        guard schnapsHex.count == 8, let value = UInt32(schnapsHex, radix: 16) else { return nil }
+        let digits = schnapsHex.dropFirst(schnapsHex.hasPrefix("#") ? 1 : 0)
+        guard digits.count == 8, digits.allSatisfy(\.isHexDigit),
+              let value = UInt32(digits, radix: 16) else { return nil }
         self.init(
             srgbRed: CGFloat((value >> 24) & 255) / 255, green: CGFloat((value >> 16) & 255) / 255,
             blue: CGFloat((value >> 8) & 255) / 255, alpha: CGFloat(value & 255) / 255)

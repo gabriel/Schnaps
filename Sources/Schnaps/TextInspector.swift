@@ -4,27 +4,225 @@ import MeasurementCore
 import SettingsUI
 import SwiftUI
 
-private struct UnicodeMatch: Identifiable, Sendable {
+struct UnicodeMatch: Sendable {
   let value: UInt32
   let name: String
   var fontName: String? = nil
-  var id: UInt32 { value }
   var character: String { Unicode.Scalar(value).map(String.init) ?? "" }
   var code: String { String(format: "U+%04X", value) }
+
+  static func search(_ value: String, fontName: String) -> [UnicodeMatch] {
+    let normalized = value.lowercased()
+    let awesome = fontName == "FontAwesome" || normalized.hasPrefix("fa-")
+    let range = value.uppercased().replacingOccurrences(of: "U+", with: "").components(
+      separatedBy: "..")
+    if range.count == 2, let first = UInt32(range[0], radix: 16),
+      let last = UInt32(range[1], radix: 16), first <= last, last <= 0x10ffff
+    {
+      return Array(
+        (first...last).lazy.compactMap { code in
+          Unicode.Scalar(code).map {
+            UnicodeMatch(value: code, name: $0.properties.name ?? "Unnamed")
+          }
+        }.prefix(200))
+    }
+    if awesome, !value.uppercased().hasPrefix("U+") {
+      let text = normalized.hasPrefix("fa-") ? String(normalized.dropFirst(3)) : normalized
+      let terms = text.split(whereSeparator: { $0 == " " || $0 == "-" })
+      var seen = Set<UInt32>()
+      let icons = FontAwesomeNames.values.sorted { $0.key < $1.key }.filter { pair in
+        terms.allSatisfy { pair.key.contains($0) }
+      }.compactMap { pair -> UnicodeMatch? in
+        guard seen.insert(pair.value).inserted else { return nil }
+        return UnicodeMatch(value: pair.value, name: "fa-" + pair.key, fontName: "FontAwesome")
+      }
+      return Array(icons.prefix(200))
+    }
+    if value.uppercased().hasPrefix("U+"), let code = UInt32(value.dropFirst(2), radix: 16),
+      let scalar = Unicode.Scalar(code)
+    {
+      return [UnicodeMatch(value: code, name: scalar.properties.name ?? "Unnamed")]
+    }
+    if value.count == 1 {
+      return value.unicodeScalars.map {
+        UnicodeMatch(value: $0.value, name: $0.properties.name ?? "Unnamed")
+      }
+    }
+    guard value.count >= 2 else { return [] }
+    let words = value.uppercased().split(separator: " ")
+    var result: [UnicodeMatch] = []
+    for code in UInt32(0)...0x10ffff {
+      if Task.isCancelled { break }
+      guard let scalar = Unicode.Scalar(code), let name = scalar.properties.name,
+        words.allSatisfy({ name.contains($0) })
+      else { continue }
+      result.append(UnicodeMatch(value: code, name: name))
+      if result.count >= 200 { break }
+    }
+    return result
+  }
+}
+
+enum CharacterPalette {
+  static func add(_ input: String, font: String, favorites: inout [String], fonts: inout [String: String]) {
+    var saved = Set(favorites)
+    fonts = fonts.filter { saved.contains($0.key) }
+    for character in input {
+      let value = String(character)
+      if !saved.contains(value) {
+        guard favorites.count < 200 else { continue }
+        favorites.append(value)
+        saved.insert(value)
+      }
+      fonts[value] = font
+    }
+  }
 }
 
 @MainActor
-private final class TextInspectorSession: ObservableObject {
+final class TextInspectorSession: ObservableObject {
   static let shared = TextInspectorSession()
-  @Published var input = ""
-  @Published var output = ""
-  @Published var format = TextEncodingFormat.html
-  @Published var query = ""
-  @Published var fontName = "Helvetica Neue"
+  @Published var input = "" {
+    didSet {
+      // Canonically equivalent strings can still produce different byte conversions.
+      if (generatedOutput || error != nil) && !input.utf8.elementsEqual(oldValue.utf8) {
+        invalidateConversion()
+      }
+    }
+  }
+  @Published var output = "" { didSet { generatedOutput = false } }
+  @Published var format = TextEncodingFormat.html {
+    didSet { if format != oldValue { invalidateConversion() } }
+  }
+  @Published var query = "" { didSet { updateSearch() } }
+  @Published var fontName = "Helvetica Neue" {
+    didSet { if fontName != oldValue && !query.isEmpty { updateSearch() } }
+  }
+  @Published private(set) var matches: [UnicodeMatch] = []
+  @Published private(set) var searching = false
+  private var searchTask: Task<Void, Never>?
+  private var generatedOutput = false
   @Published var fontSize = 32.0
+  @Published private(set) var error: String?
+  @Published private(set) var fileError: String?
+  @Published private(set) var favorites: [String]
+  @Published private(set) var favoriteFonts: [String: String]
+  private let defaults: UserDefaults
+  private let dialogs: FileDialogs
+  private let pasteboard: NSPasteboard
+
+  init(defaults: UserDefaults = .standard, dialogs: FileDialogs = FileDialogs(),
+       pasteboard: NSPasteboard = .general) {
+    self.defaults = defaults
+    self.dialogs = dialogs
+    self.pasteboard = pasteboard
+    favorites = defaults.stringArray(forKey: "characterPalette") ?? []
+    favoriteFonts = defaults.dictionary(forKey: "characterPaletteFonts") as? [String: String] ?? [:]
+  }
+
+  private func invalidateConversion() {
+    // The result editor can also contain the user's own text.
+    if generatedOutput { output = "" }
+    if error != nil { error = nil }
+  }
+
+  private func setResult(_ text: String) {
+    output = text
+    generatedOutput = true
+    error = nil
+  }
+
+  func encode() {
+    setResult(TextCodec.encode(input, as: format))
+  }
+
+  func decode() {
+    do {
+      setResult(try TextCodec.decode(input, from: format))
+    } catch {
+      output = ""
+      self.error = error.localizedDescription
+    }
+  }
+
+  func repair() {
+    if let repaired = TextCodec.repairMojibake(input) {
+      setResult(repaired)
+    } else {
+      output = ""
+      error = "No Windows-1252 / UTF-8 mismatch found."
+    }
+  }
+
+  func copyResult() {
+    guard !output.isEmpty else { return }
+    pasteboard.clearContents()
+    pasteboard.setString(output, forType: .string)
+  }
+
+  func openTextFile() {
+    let panel = NSOpenPanel()
+    panel.allowsMultipleSelection = false
+    guard let url = dialogs.choose(panel) else { return }
+    do {
+      let data = try FileDialogs.readSmallFile(url)
+      guard let text = String(data: data, encoding: .utf8) else {
+        throw TextCodecError.invalid("Choose a UTF-8 text file up to 1 MB.")
+      }
+      input = text
+      fileError = nil
+    } catch { fileError = error.localizedDescription }
+  }
+
+  func insert(_ character: String, font: String?) {
+    input += character
+    if let font { fontName = font }
+  }
+
+  private func updateSearch() {
+    searchTask?.cancel()
+    let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    matches = []
+    searching = !value.isEmpty
+    guard searching else { return }
+    // Take a snapshot at edit time so a fast sequence of keystrokes cannot
+    // leave a button for an earlier query in the list.
+    let font = fontName
+    searchTask = Task { [weak self] in
+      guard !Task.isCancelled else { return }
+      let worker = Task.detached(priority: .userInitiated) {
+        UnicodeMatch.search(value, fontName: font)
+      }
+      let result = await withTaskCancellationHandler(
+        operation: { await worker.value }, onCancel: { worker.cancel() })
+      guard !Task.isCancelled, let self else { return }
+      matches = result
+      searching = false
+    }
+  }
+
+  func composeNFC() { input = input.precomposedStringWithCanonicalMapping }
+  func decomposeNFD() { input = input.decomposedStringWithCanonicalMapping }
+  func composeNFKC() { input = input.precomposedStringWithCompatibilityMapping }
+
+  func saveCharacters() {
+    CharacterPalette.add(input, font: fontName, favorites: &favorites, fonts: &favoriteFonts)
+    persistCharacters()
+  }
+
+  func removeCharacter(_ value: String) {
+    favorites.removeAll { $0 == value }
+    favoriteFonts.removeValue(forKey: value)
+    persistCharacters()
+  }
+
+  private func persistCharacters() {
+    defaults.set(favorites, forKey: "characterPalette")
+    defaults.set(favoriteFonts, forKey: "characterPaletteFonts")
+  }
 }
 
-private enum TextPane: String, CaseIterable {
+enum TextPane: String, CaseIterable {
   case convert = "Convert"
   case unicode = "Unicode"
   case characters = "Characters"
@@ -44,15 +242,13 @@ private enum TextPane: String, CaseIterable {
 
 struct TextInspectorView: View {
   @State private var pane: TextPane? = .convert
-  @ObservedObject private var session = TextInspectorSession.shared
-  @State private var fileError: String?
-  @State private var error: String?
-  @State private var matches: [UnicodeMatch] = []
-  @State private var searching = false
-  @State private var favorites: [String] =
-    UserDefaults.standard.stringArray(forKey: "characterPalette") ?? []
-  @State private var favoriteFonts: [String: String] =
-    UserDefaults.standard.dictionary(forKey: "characterPaletteFonts") as? [String: String] ?? [:]
+  @ObservedObject private var session: TextInspectorSession
+
+  init(session: TextInspectorSession = .shared, pane: TextPane = .convert) {
+    self.session = session
+    _pane = State(initialValue: pane)
+  }
+
   @State private var foreground = Color.primary
   @State private var background = Color(nsColor: .textBackgroundColor)
   private var font: NSFont {
@@ -73,12 +269,12 @@ struct TextInspectorView: View {
         SettingsForm {
           Section {
             editor($session.input, label: "Input text")
-            if let fileError { Text(fileError).foregroundStyle(.red) }
+            if let fileError = session.fileError { Text(fileError).foregroundStyle(.red) }
           } header: {
             HStack {
               Text("Input text")
               Spacer()
-              Button(action: openTextFile) {
+              Button(action: session.openTextFile) {
                 Label("Open File…", systemImage: "folder")
               }
               .buttonStyle(.link)
@@ -95,9 +291,6 @@ struct TextInspectorView: View {
           }
         }
         .onChange(of: pane) { scroll.scrollTo("inputHeading", anchor: .top) }
-      }
-      .task(id: [pane?.rawValue ?? "", session.query, session.fontName]) {
-        if pane == .unicode { await search() }
       }
       .navigationTitle((pane ?? .convert).rawValue)
     }
@@ -120,68 +313,35 @@ struct TextInspectorView: View {
         ForEach(TextEncodingFormat.allCases, id: \.self) { Text($0.rawValue).tag($0) }
       }
       HStack {
-        Button("Encode") {
-          session.output = TextCodec.encode(session.input, as: session.format)
-          error = nil
-        }
-        Button("Decode") {
-          do {
-            session.output = try TextCodec.decode(session.input, from: session.format)
-            error = nil
-          } catch { self.error = error.localizedDescription }
-        }
+        Button("Encode", action: session.encode)
+        Button("Decode", action: session.decode)
         Spacer()
-        Button("Repair UTF-8") {
-          if let repaired = TextCodec.repairMojibake(session.input) {
-            session.output = repaired
-            error = nil
-          } else {
-            error = "No Windows-1252 / UTF-8 mismatch found."
-          }
-        }
+        Button("Repair UTF-8", action: session.repair)
       }
-      if let error { Text(error).foregroundStyle(.red) }
+      if let error = session.error { Text(error).foregroundStyle(.red) }
     }
     Section("Result") {
       editor($session.output, label: "Converted text")
       HStack {
-        Button("Copy Result") {
-          NSPasteboard.general.clearContents()
-          NSPasteboard.general.setString(session.output, forType: .string)
-        }
+        Button("Copy Result", action: session.copyResult)
         Button("Use Result") { session.input = session.output }
       }
       .disabled(session.output.isEmpty)
     }
   }
 
-  private func openTextFile() {
-    let panel = NSOpenPanel()
-    panel.allowsMultipleSelection = false
-    guard panel.runModal() == .OK, let url = panel.url else { return }
-    do {
-      let data = try Data(contentsOf: url)
-      guard data.count <= 1_000_000, let text = String(data: data, encoding: .utf8) else {
-        throw TextCodecError.invalid("Choose a UTF-8 text file up to 1 MB.")
-      }
-      session.input = text
-      fileError = nil
-    } catch { fileError = error.localizedDescription }
-  }
-
   private var unicodeSearch: some View {
     Section("Unicode search") {
       TextField("Search name, character, or U+code", text: $session.query)
-      if searching {
+      if session.searching {
         ProgressView().controlSize(.small).accessibilityLabel("Searching Unicode")
-      } else if !session.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && matches.isEmpty {
+      } else if !session.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && session.matches.isEmpty {
         Text("No matching characters").foregroundStyle(.secondary)
       }
-      ForEach(matches.prefix(60)) { match in
+      ForEach(Array(session.matches.prefix(60).enumerated()), id: \.offset) { _, match in
         LabeledContent {
           Button(match.name) {
-            session.input += match.character
-            if let name = match.fontName { session.fontName = name }
+            session.insert(match.character, font: match.fontName)
           }.lineLimit(2)
         } label: {
           HStack {
@@ -220,15 +380,9 @@ struct TextInspectorView: View {
   }
 
   @ViewBuilder private var normalizationActions: some View {
-    Button("Compose NFC") {
-      session.input = session.input.precomposedStringWithCanonicalMapping
-    }
-    Button("Decompose NFD") {
-      session.input = session.input.decomposedStringWithCanonicalMapping
-    }
-    Button("Compatibility NFKC") {
-      session.input = session.input.precomposedStringWithCompatibilityMapping
-    }
+    Button("Compose NFC", action: session.composeNFC)
+    Button("Decompose NFD", action: session.decomposeNFD)
+    Button("Compatibility NFKC", action: session.composeNFKC)
   }
 
   @ViewBuilder private var glyphs: some View {
@@ -255,35 +409,20 @@ struct TextInspectorView: View {
 
   private var palette: some View {
     Section("Saved characters") {
-      Button("Save Input to Palette") {
-        for character in session.input {
-          let value = String(character)
-          if !favorites.contains(value) { favorites.append(value) }
-          favoriteFonts[value] = session.fontName
-        }
-        UserDefaults.standard.set(favoriteFonts, forKey: "characterPaletteFonts")
-        favorites = Array(favorites.prefix(200))
-        UserDefaults.standard.set(favorites, forKey: "characterPalette")
-      }
-      .disabled(session.input.isEmpty)
-      if favorites.isEmpty {
+      Button("Save Input to Palette", action: session.saveCharacters)
+        .disabled(session.input.isEmpty)
+      if session.favorites.isEmpty {
         Text("Save characters from the input to reuse them here.").foregroundStyle(.secondary)
       }
-      ForEach(favorites, id: \.self) { value in
+      ForEach(session.favorites, id: \.self) { value in
         HStack {
           Button {
-            session.input += value
-            if let family = favoriteFonts[value] { session.fontName = family }
+            session.insert(value, font: session.favoriteFonts[value])
           } label: {
-            Text(value).font(favoriteFonts[value].map { Font.custom($0, size: 18) } ?? .body)
+            Text(value).font(session.favoriteFonts[value].map { Font.custom($0, size: 18) } ?? .body)
           }
           Spacer()
-          Button("Remove") {
-            favorites.removeAll { $0 == value }
-            favoriteFonts.removeValue(forKey: value)
-            UserDefaults.standard.set(favorites, forKey: "characterPalette")
-            UserDefaults.standard.set(favoriteFonts, forKey: "characterPaletteFonts")
-          }
+          Button("Remove") { session.removeCharacter(value) }
         }
       }
     }
@@ -304,66 +443,5 @@ struct TextInspectorView: View {
         "Advance %.2f pt · ascent %.2f · descent %.2f · leading %.2f\nCap height %.2f · x-height %.2f · CSS line-height %.2f px (first line)",
       width, ascent, descent, leading, font.capHeight, font.xHeight,
       ceil(ascent + descent + leading))
-  }
-  private func search() async {
-    let value = session.query.trimmingCharacters(in: .whitespacesAndNewlines)
-    matches = []
-    searching = false
-    guard !value.isEmpty else { return }
-    searching = true
-    let awesome = session.fontName == "FontAwesome" || value.lowercased().hasPrefix("fa-")
-    let task = Task.detached(priority: .userInitiated) { () -> [UnicodeMatch] in
-      let range = value.uppercased().replacingOccurrences(of: "U+", with: "").components(
-        separatedBy: "..")
-      if range.count == 2, let first = UInt32(range[0], radix: 16),
-        let last = UInt32(range[1], radix: 16), first <= last, last <= 0x10ffff
-      {
-        return Array(
-          (first...last).lazy.compactMap { code in
-            Unicode.Scalar(code).map {
-              UnicodeMatch(value: code, name: $0.properties.name ?? "Unnamed")
-            }
-          }.prefix(200))
-      }
-      if awesome, !value.uppercased().hasPrefix("U+") {
-        let text =
-          value.lowercased().hasPrefix("fa-") ? String(value.dropFirst(3)) : value.lowercased()
-        let terms = text.split(whereSeparator: { $0 == " " || $0 == "-" })
-        var seen = Set<UInt32>()
-        return FontAwesomeNames.values.sorted { $0.key < $1.key }.filter { pair in
-          terms.allSatisfy { pair.key.contains($0) }
-        }.compactMap { pair in
-          guard seen.insert(pair.value).inserted else { return nil }
-          return UnicodeMatch(value: pair.value, name: "fa-" + pair.key, fontName: "FontAwesome")
-        }
-      }
-      if value.uppercased().hasPrefix("U+"), let code = UInt32(value.dropFirst(2), radix: 16),
-        let scalar = Unicode.Scalar(code)
-      {
-        return [UnicodeMatch(value: code, name: scalar.properties.name ?? "Unnamed")]
-      }
-      if value.count == 1 {
-        return value.unicodeScalars.map {
-          UnicodeMatch(value: $0.value, name: $0.properties.name ?? "Unnamed")
-        }
-      }
-      guard value.count >= 2 else { return [] }
-      let words = value.uppercased().split(separator: " ")
-      var result: [UnicodeMatch] = []
-      for code in UInt32(0)...0x10ffff {
-        if Task.isCancelled { break }
-        guard let scalar = Unicode.Scalar(code), let name = scalar.properties.name,
-          words.allSatisfy({ name.contains($0) })
-        else { continue }
-        result.append(UnicodeMatch(value: code, name: name))
-        if result.count >= 200 { break }
-      }
-      return result
-    }
-    let result = await withTaskCancellationHandler(
-      operation: { await task.value }, onCancel: { task.cancel() })
-    guard !Task.isCancelled else { return }
-    matches = result
-    searching = false
   }
 }

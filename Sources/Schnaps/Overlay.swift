@@ -59,9 +59,10 @@ final class MeasurementView: NSView {
         let close: CGRect?
         let group: CGRect
     }
-    private enum DragMode { case create, move, resize(CGPoint) }
+    private enum DragMode { case create, move, resize(fixed: CGPoint, grabbed: CGPoint) }
     private static let dragThreshold: CGFloat = 2
     private var dragMode = DragMode.create
+    private let pasteboard: NSPasteboard
     private var unit: MeasurementUnit = .points
     private(set) var mode: MeasurementMode
     private var tolerance: Int
@@ -101,7 +102,8 @@ final class MeasurementView: NSView {
 
     init(frame: CGRect, scale: CGFloat, snapshot: ScreenSnapshot?, mode: MeasurementMode,
          freeze: Bool = UserDefaults.standard.bool(forKey: PreferenceKey.freezeScreen),
-         areaDetection: AreaDetection = AreaDetection()) {
+         areaDetection: AreaDetection = AreaDetection(), pasteboard: NSPasteboard = .general) {
+        self.pasteboard = pasteboard
         self.scale = scale
         self.freeze = freeze
         self.snapshot = snapshot
@@ -222,6 +224,13 @@ final class MeasurementView: NSView {
                 y: (min(max(point.y, 0), bounds.height) * scale).rounded() / scale)
     }
 
+    private func resizeCorner(at point: CGPoint, in rect: CGRect) -> CGPoint? {
+        // Hit regions overlap on thin measurements. Pick the nearest corner on each axis.
+        let corner = CGPoint(x: point.x < rect.midX ? rect.minX : rect.maxX,
+                             y: point.y < rect.midY ? rect.minY : rect.maxY)
+        return hypot(corner.x - point.x, corner.y - point.y) < 9 ? corner : nil
+    }
+
     override func mouseDown(with event: NSEvent) {
         pressedMouseButton = event.buttonNumber
         initialPointer = nil
@@ -253,12 +262,10 @@ final class MeasurementView: NSView {
             return
         }
         if let selection {
-            let corners = [CGPoint(x: selection.minX, y: selection.minY), CGPoint(x: selection.maxX, y: selection.minY),
-                           CGPoint(x: selection.minX, y: selection.maxY), CGPoint(x: selection.maxX, y: selection.maxY)]
-            if let corner = corners.first(where: { hypot($0.x - anchor.x, $0.y - anchor.y) < 9 }) {
+            if let corner = resizeCorner(at: anchor, in: selection) {
                 let opposite = CGPoint(x: corner.x == selection.minX ? selection.maxX : selection.minX,
                                        y: corner.y == selection.minY ? selection.maxY : selection.minY)
-                dragMode = .resize(opposite)
+                dragMode = .resize(fixed: opposite, grabbed: corner)
                 return
             }
             if selection.contains(anchor) { dragMode = .move; return }
@@ -311,8 +318,9 @@ final class MeasurementView: NSView {
         case .create:
             selection = MeasurementGeometry.rectangle(from: anchor, to: point, within: bounds,
                                                        square: event.modifierFlags.contains(.shift))
-        case .resize(let opposite):
-            selection = MeasurementGeometry.rectangle(from: opposite, to: point, within: bounds,
+        case .resize(let fixed, let grabbed):
+            let corner = rounded(CGPoint(x: grabbed.x + point.x - anchor.x, y: grabbed.y + point.y - anchor.y))
+            selection = MeasurementGeometry.rectangle(from: fixed, to: corner, within: bounds,
                                                        square: event.modifierFlags.contains(.shift))
         case .move:
             if let original {
@@ -335,6 +343,7 @@ final class MeasurementView: NSView {
             return
         }
         modifierFlags = event.modifierFlags
+        if let rect = selection, rect.width < 1 / scale || rect.height < 1 / scale { selection = nil }
         if case .create = dragMode {
             if !dragging {
                 if mode == .findDimensions {
@@ -347,7 +356,6 @@ final class MeasurementView: NSView {
                 detectSelectedArea()
             }
         }
-        if let rect = selection, rect.width < 1 / scale || rect.height < 1 / scale { selection = nil }
         if dragging, selection != nil {
             (window as? OverlayWindow)?.focusSelection()
         }
@@ -427,6 +435,7 @@ final class MeasurementView: NSView {
         case 36, 76: copyDimensions(css: shift)
         case 49: pin()
         case 51, 117:
+            cancelMouseInteraction()
             areaDetection.cancel()
             if selection != nil { selection = nil; detectionRegion = nil }
             else if heldDimensions != nil { heldDimensions = nil }
@@ -464,6 +473,7 @@ final class MeasurementView: NSView {
                 flash("Measurements cleared")
             case "z" where command:
                 if !pinned.isEmpty {
+                    cancelMouseInteraction()
                     areaDetection.cancel()
                     pendingDimensionPoint = nil
                     selection = pinned.removeLast(); detectionRegion = nil
@@ -583,6 +593,7 @@ final class MeasurementView: NSView {
             pinnedDistances.append(contentsOf: [dimensions.horizontal, dimensions.vertical])
             heldDimensions = nil
         } else { return }
+        cancelMouseInteraction()
         updateLiveDimensions()
         flash("Measurement pinned")
     }
@@ -641,15 +652,15 @@ final class MeasurementView: NSView {
     private func copyDimensions(css: Bool) {
         guard let rect = selection ?? (heldDimensions ?? liveDimensions)?.rect ?? pinned.last else {
             if let distance = pinnedDistances.last {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(distancePresentation.distance(distance.length, scale: scale), forType: .string)
+                pasteboard.clearContents()
+                pasteboard.setString(distancePresentation.distance(distance.length, scale: scale), forType: .string)
                 flash("Distance copied")
             } else { flash("Move the pointer or drag a region first") }
             return
         }
         let value = presentation.clipboard(rect, scale: scale, forceCSS: css)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString(value, forType: .string)
         flash("Copied  \(value)")
     }
     private func captureScreenshot(copy: Bool, togglePadding: Bool) {
@@ -830,11 +841,9 @@ final class MeasurementView: NSView {
         let controls = labelControls()
         if controls.contains(where: { $0.close?.contains(point) == true }) { return .pointingHand }
         if controls.contains(where: { $0.label.contains(point) }) { return .openHand }
-        if let selection, selection.insetBy(dx: -8, dy: -8).contains(point) {
-            let corners = [selection.origin, CGPoint(x: selection.maxX, y: selection.minY),
-                CGPoint(x: selection.minX, y: selection.maxY), CGPoint(x: selection.maxX, y: selection.maxY)]
-            if corners.contains(where: { hypot($0.x - point.x, $0.y - point.y) < 9 }) { return .crosshair }
-            return .openHand
+        if let selection {
+            if resizeCorner(at: point, in: selection) != nil { return .crosshair }
+            if selection.contains(point) { return .openHand }
         }
         return pinned.contains(where: { $0.contains(point) }) || lineTarget(at: point) != nil ? .openHand : nil
     }

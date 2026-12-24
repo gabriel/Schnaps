@@ -34,6 +34,7 @@ enum PreferenceKey {
     static let screenshotSound = "screenshotSound"
     static let screenshotCopySound = "screenshotCopySound"
     static let screenshotSaveSound = "screenshotSaveSound"
+    static let manualScreenshotPadding = "manualScreenshotPadding"
     static let screenshotPadding = "screenshotPadding"
     static let screenshotFolder = "screenshotFolder"
     static let appearance = "appAppearance"
@@ -83,9 +84,26 @@ struct SettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var navigation: SettingsNavigation
     @ObservedObject var updates: UpdateSettings
-    @StateObject private var loginItem = LoginItem()
+    @StateObject private var loginItem: LoginItem
+    private let bundle: Bundle
+    private let dialogs: FileDialogs
+    private let previewSound: (ScreenshotSound) -> Void
+
+    init(navigation: SettingsNavigation, updates: UpdateSettings,
+         loginItem: @autoclosure @escaping () -> LoginItem = LoginItem(),
+         recordingPermission: ScreenRecordingPermission = .shared,
+         bundle: Bundle = .main, dialogs: FileDialogs = FileDialogs(),
+         previewSound: @escaping (ScreenshotSound) -> Void = { $0.play() }) {
+        self.bundle = bundle
+        self.dialogs = dialogs
+        self.previewSound = previewSound
+        self.navigation = navigation
+        self.updates = updates
+        self.recordingPermission = recordingPermission
+        _loginItem = StateObject(wrappedValue: loginItem())
+    }
+
     @State private var settingsError: String?
-    @State private var manualScreenshotPadding = 0
     @AppStorage(PreferenceKey.unit) private var unit = MeasurementUnit.points.rawValue
     @AppStorage(PreferenceKey.tolerance) private var tolerance = MeasurementPreferences.defaultTolerance.rawValue
     @AppStorage(PreferenceKey.toleranceScrollSensitivity)
@@ -111,6 +129,7 @@ struct SettingsView: View {
     @AppStorage(PreferenceKey.screenshotSound) private var screenshotSound: Bool = true
     @AppStorage(PreferenceKey.screenshotCopySound) private var screenshotCopySound = ScreenshotSound.pop.rawValue
     @AppStorage(PreferenceKey.screenshotSaveSound) private var screenshotSaveSound = ScreenshotSound.purr.rawValue
+    @AppStorage(PreferenceKey.manualScreenshotPadding) private var manualScreenshotPadding = 0
     @AppStorage(PreferenceKey.screenshotPadding) private var screenshotPadding: Int = 0
     @AppStorage(PreferenceKey.screenshotFolder) private var screenshotFolder: String = NSHomeDirectory()+"/Desktop"
     @AppStorage(PreferenceKey.appearance) private var appearance: String = "system"
@@ -127,7 +146,7 @@ struct SettingsView: View {
     @AppStorage(PreferenceKey.toleranceMedium) private var medium = TolerancePreset.medium.defaultThreshold
     @AppStorage(PreferenceKey.toleranceHigh) private var high = TolerancePreset.high.defaultThreshold
     @AppStorage(PreferenceKey.toleranceHighest) private var highest = TolerancePreset.highest.defaultThreshold
-    @ObservedObject private var recordingPermission = ScreenRecordingPermission.shared
+    @ObservedObject private var recordingPermission: ScreenRecordingPermission
 
     var body: some View {
         SettingsSplitView(selection: $navigation.pane) {
@@ -197,7 +216,7 @@ struct SettingsView: View {
                 }
             }
             Section(L("Measurement")) {
-                SettingsPicker(LocalizedStringKey(L("Retina measurements")), selection: retinaBinding) {
+                SettingsPicker(LocalizedStringKey(L("Retina measurements")), selection: Self.retinaBinding(unit: $unit, rounded: $roundedPoints)) {
                     Text(L("Points")).tag("pt")
                     Text(L("Points (rounded)")).tag("rounded")
                     Text(L("Display pixels")).tag("px")
@@ -232,7 +251,11 @@ struct SettingsView: View {
         Group {
             Section {
                 LabeledContent(L("Export folder")) {
-                    Button { chooseScreenshotFolder() } label: {
+                    Button {
+                        if let url = dialogs.screenshotFolder(current: screenshotFolder) {
+                            screenshotFolder = url.path
+                        }
+                    } label: {
                         Label(URL(fileURLWithPath: screenshotFolder).lastPathComponent, systemImage: "folder")
                     }.help(screenshotFolder)
                 }
@@ -248,7 +271,7 @@ struct SettingsView: View {
                         }
                     }
                     Button {
-                        ScreenshotSound.selected().play()
+                        previewSound(ScreenshotSound(rawValue: screenshotCopySound) ?? .pop)
                     } label: {
                         Image(systemName: "speaker.wave.2")
                     }
@@ -263,7 +286,7 @@ struct SettingsView: View {
                         }
                     }
                     Button {
-                        ScreenshotSound.selected(forCopy: false).play()
+                        previewSound(ScreenshotSound(rawValue: screenshotSaveSound) ?? .purr)
                     } label: {
                         Image(systemName: "speaker.wave.2")
                     }
@@ -278,15 +301,8 @@ struct SettingsView: View {
                                            set: { screenshotPadding = Int($0) }),
                             range: 0...100, step: 1, unit: "pt")
                             .disabled(screenshotPadding > 100)
-                        Toggle(L("Auto"), isOn: Binding(get: { screenshotPadding > 100 },
-                            set: { automatic in
-                                if automatic {
-                                    manualScreenshotPadding = min(100, max(0, screenshotPadding))
-                                    screenshotPadding = 101
-                                } else {
-                                    screenshotPadding = manualScreenshotPadding
-                                }
-                            }))
+                        Toggle(L("Auto"), isOn: Self.automaticPadding(
+                            value: $screenshotPadding, manual: $manualScreenshotPadding))
                             .toggleStyle(.checkbox)
                     }.frame(maxWidth: 340)
                 }
@@ -347,10 +363,24 @@ struct SettingsView: View {
         }
     }
 
-    private var retinaBinding: Binding<String> {
-        Binding(get: { unit == "px" ? "px" : roundedPoints ? "rounded" : "pt" }, set: {
-            unit = $0 == "px" ? "px" : "pt"; if $0 != "px" { roundedPoints = $0 == "rounded" }
+    static func automaticPadding(value: Binding<Int>, manual: Binding<Int>) -> Binding<Bool> {
+        Binding(get: { value.wrappedValue > 100 }, set: { automatic in
+            guard automatic != (value.wrappedValue > 100) else { return }
+            if automatic {
+                manual.wrappedValue = min(100, max(0, value.wrappedValue))
+                value.wrappedValue = 101
+            } else {
+                value.wrappedValue = min(100, max(0, manual.wrappedValue))
+            }
         })
+    }
+
+    static func retinaBinding(unit: Binding<String>, rounded: Binding<Bool>) -> Binding<String> {
+        Binding(get: { unit.wrappedValue == "px" ? "px" : rounded.wrappedValue ? "rounded" : "pt" },
+                set: { selection in
+                    unit.wrappedValue = selection == "px" ? "px" : "pt"
+                    if selection != "px" { rounded.wrappedValue = selection == "rounded" }
+                })
     }
     private func colorBinding(_ value: Binding<String>) -> Binding<Color> {
         Binding(get: { Color(nsColor: NSColor(schnapsHex: value.wrappedValue) ?? .controlAccentColor) },
@@ -368,12 +398,6 @@ struct SettingsView: View {
     private func syncTolerance() {
         MeasurementPreferences.selectTolerance(
             TolerancePreset(rawValue: selectedTolerance) ?? MeasurementPreferences.defaultTolerance)
-    }
-    private func chooseScreenshotFolder() {
-        let panel=NSOpenPanel(); panel.canChooseDirectories=true; panel.canChooseFiles=false
-        panel.canCreateDirectories=true; panel.allowsMultipleSelection=false
-        panel.directoryURL=URL(fileURLWithPath:screenshotFolder)
-        if panel.runModal() == .OK, let url=panel.url { screenshotFolder=url.path }
     }
     private var shortcuts: some View {
         Group {
@@ -446,7 +470,7 @@ struct SettingsView: View {
                 }
             } header: {
                 HStack(spacing: 12) {
-                    if let icon = AppBranding.icon(dark: colorScheme == .dark) {
+                    if let icon = AppBranding.icon(dark: colorScheme == .dark, in: bundle) {
                         Image(nsImage: icon).resizable().scaledToFit().frame(width: 48, height: 48)
                             .accessibilityHidden(true)
                     }
@@ -487,8 +511,8 @@ struct SettingsView: View {
     }
 
     private var appVersion: String {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
+        let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
         return "\(version) (\(build))"
     }
 

@@ -14,7 +14,7 @@ final class DesignCanvas: NSView {
   private var floatingDrag: (tool: DesignTool, sample: CGPoint)?
   private var dragStart: CGPoint?
   private var original: DesignMarker?
-  private var originals: [DesignMarker] = []
+  private var originals: [UUID: DesignMarker] = [:]
   private var draggingEnd = false, resizing = false
   private var hoveredID: UUID?
   private let visionCache = VisionPreviewCache()
@@ -317,7 +317,7 @@ final class DesignCanvas: NSView {
     }
     if let name = marker.imageName, name == URL(fileURLWithPath: name).lastPathComponent {
       if imageCache[name] == nil {
-        imageCache[name] = NSImage(contentsOf: DesignTools.imageFolder.appendingPathComponent(name))
+        imageCache[name] = NSImage(contentsOf: state.imageFolder.appendingPathComponent(name))
       }
       if let image = imageCache[name] { drawImage(image, in: marker.rect, opacity: marker.opacity) }
     }
@@ -532,15 +532,10 @@ final class DesignCanvas: NSView {
     outline.lineWidth = 1
     outline.stroke()
     if let color = sample(point) {
-      let value = color.formatted(state.colorFormat)
+      let pin = state.frozenLoupe
       DispatchQueue.main.async { [weak self] in
-        guard let self else { return }
-        self.state.colorSample = color
-        if self.state.colorValue != value { self.state.colorValue = value }
-        self.state.referenceColor = color.formatted(self.state.referenceFormat)
-        if let reference = self.state.contrastSample {
-          self.state.contrast = String(format: "%.2f:1", color.contrast(with: reference))
-        }
+        guard let self, self.state.loupe, self.state.frozenLoupe == pin else { return }
+        if self.state.colorSample != color { self.state.colorSample = color }
       }
     }
   }
@@ -632,13 +627,15 @@ final class DesignCanvas: NSView {
     window?.makeKey()
     window?.makeFirstResponder(self)
     state.beginDragging()
-    state.selectedID = selected.id
-    state.tool = selected.tool
-    if event.modifierFlags.contains(.option) { state.duplicate() }
+    state.selectMarker(selected.id)
+    if event.modifierFlags.contains(.option) {
+      state.duplicate()
+      guard state.selectedID != selected.id else { state.endDragging(); return }
+    }
     guard let saved = state.selected else { state.endDragging(); return }
     let marker = saved.display == displayID ? saved : displayedMarkers.first { $0.id == saved.id } ?? saved
     original = marker
-    originals = state.markers
+    originals = Dictionary(state.markers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     dragStart = point
     draggingEnd =
       marker.tool == .ruler && !markerLabelRects(for: marker).contains(where: { $0.contains(point) })
@@ -672,7 +669,13 @@ final class DesignCanvas: NSView {
       needsDisplay = true
       return
     }
-    guard let marker = original else { return }
+    guard let marker = original, state.editing, state.selectedMarkerIsShown,
+      state.selectedID == marker.id, state.selected?.locked == false
+    else {
+      cancelDragging()
+      inputChanged?()
+      return
+    }
     if event.modifierFlags.contains(.control), let frame = snapshot?(),
       let edges = frame.dimensions(
         at: point,
@@ -701,15 +704,16 @@ final class DesignCanvas: NSView {
         $0.height = point.y - marker.y
       }
     } else {
-      state.markers = originals.map { item in
-        guard
+      // Positions are relative to mouse-down. Preserve later edits and removals.
+      state.markers = state.markers.map { item in
+        guard let start = originals[item.id], !item.locked,
           item.id == marker.id
-            || (state.linked && item.display == marker.display && item.tool == marker.tool
-              && !item.locked)
+            || (state.linked && start.display == originals[marker.id]?.display && item.tool == marker.tool)
         else { return item }
         var item = item
-        item.x += dx
-        item.y += dy
+        item.display = start.display
+        item.x = start.x + dx
+        item.y = start.y + dy
         item.validate()
         guard let source = displays.first(where: { $0.id == item.display }) else { return item }
         return item.reanchored(from: source.bounds, on: displays, pointer: desktopPointer)
@@ -721,7 +725,7 @@ final class DesignCanvas: NSView {
     dragStart = nil
     floatingDrag = nil
     original = nil
-    originals = []
+    originals.removeAll()
     state.endDragging()
   }
   override func mouseUp(with event: NSEvent) {
@@ -758,7 +762,6 @@ final class DesignCanvas: NSView {
         let global = state.frozenLoupe ?? NSEvent.mouseLocation
         if let color = sample(CGPoint(x: global.x - display.frame.minX, y: display.frame.maxY - global.y)) {
           state.colorSample = color
-          state.colorValue = color.formatted(state.colorFormat)
           if event.modifierFlags.contains(.shift) { state.saveColor() } else { state.copyColor() }
         }
         return true
@@ -768,7 +771,10 @@ final class DesignCanvas: NSView {
   }
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 53 {
-      if !event.isARepeat { state.dismiss?() }
+      if !event.isARepeat {
+        cancelDragging()
+        state.dismiss?()
+      }
       return
     }
     if event.charactersIgnoringModifiers?.lowercased() == "w",
@@ -791,6 +797,7 @@ final class DesignCanvas: NSView {
     let step = event.modifierFlags.contains(.shift) ? 10.0 : 1.0
     switch event.keyCode {
     case 123, 124, 125, 126:
+      guard state.selectedMarkerIsShown, state.selected?.locked == false else { return }
       if event.modifierFlags.contains(.option), state.selected?.tool == .ruler {
         let rotation =
           event.modifierFlags.contains(.control)
@@ -800,13 +807,15 @@ final class DesignCanvas: NSView {
         }
       } else {
         state.update { m in
-          if !m.locked {
-            m.x += event.keyCode == 123 ? -step : event.keyCode == 124 ? step : 0
-            m.y += event.keyCode == 126 ? -step : event.keyCode == 125 ? step : 0
-          }
+          m.x += event.keyCode == 123 ? -step : event.keyCode == 124 ? step : 0
+          m.y += event.keyCode == 126 ? -step : event.keyCode == 125 ? step : 0
         }
       }
-    case 51, 117: state.remove()
+    case 51, 117:
+      guard state.selectedMarkerIsShown, state.selected?.locked == false else { return }
+      cancelDragging()
+      state.remove()
+      inputChanged?()
     default:
       switch event.charactersIgnoringModifiers?.lowercased() {
       case " ":
@@ -824,15 +833,15 @@ final class DesignCanvas: NSView {
       case "p": state.capture?(false)
       case "h", "v", "f":
         let key = event.charactersIgnoringModifiers!.lowercased()
+        guard state.visible else { return }
         let list = state.markers.filter {
-          $0.display == displayID
+          $0.display == displayID && $0.isVisible && !$0.locked
             && (key == "f" ? $0.tool == .frames : $0.tool == .guides && $0.vertical == (key == "v"))
         }
         if !list.isEmpty {
           let next =
             (list.firstIndex(where: { $0.id == state.selectedID }).map { $0 + 1 } ?? 0) % list.count
-          state.selectedID = list[next].id
-          state.tool = list[next].tool
+          state.selectMarker(list[next].id)
         }
       default: super.keyDown(with: event)
       }

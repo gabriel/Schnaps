@@ -14,9 +14,32 @@ enum ReleaseUpdates {
 }
 
 @MainActor
+protocol UpdateService: AnyObject {
+    var automaticallyChecksForUpdates: Bool { get set }
+    var automaticallyDownloadsUpdates: Bool { get set }
+    var changes: AnyPublisher<Void, Never> { get }
+    var canCheckForUpdates: Bool { get }
+    var allowsAutomaticUpdates: Bool { get }
+    func resetUpdateCycleAfterShortDelay()
+    func checkForUpdates()
+}
+
+extension SPUUpdater: UpdateService {
+    var changes: AnyPublisher<Void, Never> {
+        Publishers.Merge4(
+            publisher(for: \.canCheckForUpdates).map { _ in () },
+            publisher(for: \.allowsAutomaticUpdates).map { _ in () },
+            publisher(for: \.automaticallyChecksForUpdates).map { _ in () },
+            publisher(for: \.automaticallyDownloadsUpdates).map { _ in () }
+        ).eraseToAnyPublisher()
+    }
+}
+
+@MainActor
 final class UpdateSettings: ObservableObject {
-    let supportsUpdates = ReleaseUpdates.enabled
-    private let updater: SPUUpdater
+    let supportsUpdates: Bool
+    private var observation: AnyCancellable?
+    private let updater: any UpdateService
     private let channels: UpdateChannelSettings
     @Published var channel: UpdateChannel {
         didSet {
@@ -42,7 +65,9 @@ final class UpdateSettings: ObservableObject {
         }
     }
 
-    init(updater: SPUUpdater, channels: UpdateChannelSettings) {
+    init(updater: any UpdateService, channels: UpdateChannelSettings,
+         supportsUpdates: Bool = ReleaseUpdates.enabled) {
+        self.supportsUpdates = supportsUpdates
         self.updater = updater
         self.channels = channels
         channel = channels.channel
@@ -50,14 +75,19 @@ final class UpdateSettings: ObservableObject {
         automaticallyDownloadsUpdates = supportsUpdates && updater.automaticallyDownloadsUpdates
         guard supportsUpdates else { return }
         // Observe Sparkle's own preferences, including changes made in its update dialogs.
-        updater.publisher(for: \.canCheckForUpdates).assign(to: &$canCheckForUpdates)
-        updater.publisher(for: \.allowsAutomaticUpdates).assign(to: &$allowsAutomaticUpdates)
-        updater.publisher(for: \.automaticallyChecksForUpdates).assign(to: &$automaticallyChecksForUpdates)
-        updater.publisher(for: \.automaticallyDownloadsUpdates).assign(to: &$automaticallyDownloadsUpdates)
+        canCheckForUpdates = updater.canCheckForUpdates
+        allowsAutomaticUpdates = updater.allowsAutomaticUpdates
+        observation = updater.changes.sink { [weak self] in
+            guard let self else { return }
+            self.canCheckForUpdates = updater.canCheckForUpdates
+            self.allowsAutomaticUpdates = updater.allowsAutomaticUpdates
+            self.automaticallyChecksForUpdates = updater.automaticallyChecksForUpdates
+            self.automaticallyDownloadsUpdates = updater.automaticallyDownloadsUpdates
+        }
     }
 
     func checkForUpdates() {
-        guard supportsUpdates else { return }
+        guard supportsUpdates, canCheckForUpdates else { return }
         updater.checkForUpdates()
     }
 }

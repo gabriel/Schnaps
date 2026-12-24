@@ -34,6 +34,7 @@ import Testing
     let original = settings.binding(for: .dimensions)
     #expect(settings.set(settings.binding(for: .area), for: .dimensions)?.contains("Measure Area") == true)
     #expect(settings.set(.make(kVK_ANSI_Q, "q", .command), for: .dimensions) != nil)
+    #expect(settings.set(.make(kVK_ANSI_W, "w", .command), for: .dimensions) != nil)
     #expect(settings.set(.make(kVK_ANSI_C, "c", .command), for: .dimensions) != nil)
     #expect(settings.set(.make(kVK_ANSI_D, "d", .shift), for: .dimensions) != nil)
     #expect(settings.set(.make(kVK_Return, "\r", .command), for: .dimensions) != nil)
