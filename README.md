@@ -2,9 +2,9 @@
 
 <img src="Assets/Previews/Schnaps.png" width="128" alt="Liquid-glass Schnaps bottle with blueprint measurement lines">
 
-**A native screen measurement app for macOS.** Find dimensions, measure gaps, and keep the details that make a design work.
+**Schnaps is a free screen ruler for macOS.** Measure the gap between two buttons, check an icon’s size in points or pixels, and copy dimensions as CSS or capture a screenshot.
 
-[Website](https://getschnaps.com) · [Download for Mac](https://getschnaps.com/download) · [Releases](https://github.com/rel-me/Schnaps/releases) · [Documentation](docs/README.md)
+[Website](https://getschnaps.com) · [Download for Mac](https://getschnaps.com/download) · [Releases](https://github.com/gabriel/Schnaps/releases) · [Documentation](docs/README.md)
 
 <img src="Assets/Previews/Schnaps-Demo.gif" width="440" alt="Schnaps measures the spacing between lines, switches to Measure Area with S, selects “fig. 6” and copies the selection as a screenshot with C.">
 
