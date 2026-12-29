@@ -6,6 +6,8 @@
 
 [Website](https://getschnaps.com) · [Download for Mac](https://getschnaps.com/download) · [Releases](https://github.com/rel-me/Schnaps/releases) · [Documentation](docs/README.md)
 
+<img src="Assets/Previews/Schnaps-Demo.gif" width="440" alt="Schnaps measures the spacing between lines, switches to Measure Area with S, selects “fig. 6” and copies the selection as a screenshot with C.">
+
 ## Requirements and installation
 
 macOS 15 or later. The app is universal for Apple Silicon and Intel.
@@ -50,11 +52,15 @@ Color tolerance has six presets: Zero, Lowest, Low, Medium, High, and Highest. C
 
 Activation shows only the measurement canvas, without a toolbar, permanent hint banner, or screen dimming. Use keyboard shortcuts to change tools, units, tolerance, and other options.
 
+Detection uses color contrast, so solid UI surfaces work best. Gradients, shadows, text, and photos can yield partial or broad measurements. Manual selection is always available. CSS clipboard output uses logical screen coordinates.
+
+## Settings
+
 Global shortcuts can be changed or cleared in **Settings → Shortcuts**, with conflict detection and a restore-defaults button. In-tool keys remain fixed.
 
 Settings include customizable tolerance presets, clipboard formats, Retina scaling, aspect ratios, snapping, live/frozen capture, screenshot export, login items, and appearance. See [measurement preferences](docs/preferences.md) for details. Each display uses its own scale and measurement canvas. The overlay keeps pins in memory for each tool and display while the app runs.
 
-Detection uses color contrast, so solid UI surfaces work best. Gradients, shadows, text, and photos can yield partial or broad measurements. Manual selection is always available. CSS clipboard output uses logical screen coordinates.
+<img src="Assets/Previews/Schnaps-Settings.png" width="776" alt="Schnaps Settings open to Appearance, with controls for animations, overlay and guide colors, and automatic contrast">
 
 ## Design tools
 
