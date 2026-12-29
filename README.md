@@ -6,7 +6,7 @@
 
 [Website](https://getschnaps.com) · [Download for Mac](https://getschnaps.com/download) · [Releases](https://github.com/rel-me/Schnaps/releases) · [Documentation](docs/README.md)
 
-<img src="website/media-source/drawing-frames/04-area.png" width="440" alt="Schnaps showing a 450 × 280 px selection around the handwritten text “fig. 6”">
+<img src="Assets/Previews/Schnaps-Demo.gif" width="440" alt="Schnaps measures the spacing between lines, switches to Measure Area with S, selects “fig. 6” and copies the selection as a screenshot with C.">
 
 ## Requirements and installation
 

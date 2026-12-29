@@ -21,3 +21,11 @@ Monitor PR #140 in gabriel/Schnaps again after the illustrated example update. V
 ## Delegated prompt
 
 Monitor PR #140 in gabriel/Schnaps again after the Settings window shadow update. Check both macOS jobs for the latest commit. Fix any failures caused by the change, test, commit and push fixes, then monitor again. Leave the PR open and report the verified SHA and results.
+
+## Follow-up request
+
+> is it possible to use a movie or animated gif in the README? have it measure then select area then copy it
+
+## Delegated prompt
+
+Monitor PR #140 in gabriel/Schnaps again for the animated README demo. Check both macOS jobs on the latest head, fix any failures caused by this change, test, commit and push fixes, then monitor again. Leave the PR open and report the verified SHA and results.
