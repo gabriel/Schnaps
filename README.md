@@ -111,6 +111,6 @@ The app, Dock, About, and website use the transparent liquid-glass bottle withou
 - [Website source and Cloudflare deployment](website/README.md)
 - [Icon artwork and generation prompt](Assets/README.md)
 
-GitHub Actions tests and packages on macOS 15 / Xcode 16.4 and macOS 26 / Xcode 26.3. The app retains its original `com.gabrielhandford.Schnap` bundle identifier to preserve preferences and Screen Recording permission through the Schnaps rename.
+GitHub Actions tests and packages on macOS 15 / Xcode 16.4 and macOS 26 / Xcode 26.3. Trusted pull requests, main pushes and branch dispatches also test and package with the selected Xcode on the Tart VM. UI checks there share the graphical session lock with the other apps. All CI bundles use ad hoc signing. The app retains its original `com.gabrielhandford.Schnap` bundle identifier to preserve preferences and Screen Recording permission through the Schnaps rename.
 
 Inspired by [xScope](https://xscopeapp.com/), [Vernier](https://usevernier.com/) and the measurement workflow in [PixelSnap](https://pixelsnap.com/). Implemented independently; their application source and artwork are not included. Sparkle's license is bundled with the app in `Contents/Resources/Acknowledgements`.
