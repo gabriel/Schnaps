@@ -13,3 +13,11 @@ Monitor the PR for docs/readme-screenshots in gabriel/Schnaps until both macOS j
 ## Delegated prompt
 
 Monitor PR #140 in gabriel/Schnaps again after the illustrated example update. Verify both macOS jobs on the new head, fix any failures caused by the change, test and push any fixes, and recheck until complete. Leave the PR open and report the verified SHA and results.
+
+## Follow-up request
+
+> add shadow or something to settings screenshot so it doesn't blend into background
+
+## Delegated prompt
+
+Monitor PR #140 in gabriel/Schnaps again after the Settings window shadow update. Check both macOS jobs for the latest commit. Fix any failures caused by the change, test, commit and push fixes, then monitor again. Leave the PR open and report the verified SHA and results.

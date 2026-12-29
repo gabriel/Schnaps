@@ -60,7 +60,7 @@ Global shortcuts can be changed or cleared in **Settings → Shortcuts**, with c
 
 Settings include customizable tolerance presets, clipboard formats, Retina scaling, aspect ratios, snapping, live/frozen capture, screenshot export, login items, and appearance. See [measurement preferences](docs/preferences.md) for details. Each display uses its own scale and measurement canvas. The overlay keeps pins in memory for each tool and display while the app runs.
 
-<img src="Assets/Previews/Schnaps-Settings.png" width="672" alt="Schnaps Settings open to Appearance, with controls for animations, overlay and guide colors, and automatic contrast">
+<img src="Assets/Previews/Schnaps-Settings.png" width="776" alt="Schnaps Settings open to Appearance, with controls for animations, overlay and guide colors, and automatic contrast">
 
 ## Design tools
 
