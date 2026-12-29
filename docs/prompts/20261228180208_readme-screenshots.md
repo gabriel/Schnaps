@@ -5,3 +5,11 @@
 ## Delegated prompt
 
 Monitor the PR for docs/readme-screenshots in gabriel/Schnaps until both macOS jobs finish. Fix any failures caused by this change, test, commit and push fixes, and monitor again after any changes. Leave the PR open and report the verified head SHA and results.
+
+## Follow-up request
+
+> Dont use calculator.. use something not confusing maybe the other example image
+
+## Delegated prompt
+
+Monitor PR #140 in gabriel/Schnaps again after the illustrated example update. Verify both macOS jobs on the new head, fix any failures caused by the change, test and push any fixes, and recheck until complete. Leave the PR open and report the verified SHA and results.

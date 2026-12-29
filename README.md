@@ -6,7 +6,7 @@
 
 [Website](https://getschnaps.com) · [Download for Mac](https://getschnaps.com/download) · [Releases](https://github.com/rel-me/Schnaps/releases) · [Documentation](docs/README.md)
 
-<img src="website/media-source/calculator.jpg" width="672" alt="Schnaps measuring a 392 × 332 px selection beside a pinned 400 × 332 px area on the macOS Calculator keypad">
+<img src="website/media-source/drawing-frames/04-area.png" width="440" alt="Schnaps showing a 450 × 280 px selection around the handwritten text “fig. 6”">
 
 ## Requirements and installation
 
