@@ -1,0 +1,45 @@
+name: Mac download
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  release:
+    types: [published]
+  pull_request:
+    paths:
+      - '.github/workflows/download.yml'
+      - 'website/check-download.mjs'
+      - 'website/src/**'
+      - 'website/wrangler.jsonc'
+
+permissions:
+  contents: read
+
+jobs:
+  download:
+    if: github.event_name != 'release' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check the candidate Worker on PRs or the public download otherwise
+        env:
+          EXPECTED_RELEASE: ${{ github.event.release.tag_name }}
+        run: |
+          args=()
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then args+=(--candidate); fi
+          for attempt in 1 2 3; do
+            if node website/check-download.mjs "${args[@]}"; then exit 0; fi
+            # The Worker can cache the previous stable release for five minutes.
+            if [ "$attempt" = 1 ] && [ "$GITHUB_EVENT_NAME" = release ]; then
+              sleep 310
+            elif [ "$attempt" -lt 3 ]; then
+              sleep 15
+            fi
+          done
+          exit 1
