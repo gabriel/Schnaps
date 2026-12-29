@@ -29,3 +29,15 @@ Monitor PR #140 in gabriel/Schnaps again after the Settings window shadow update
 ## Delegated prompt
 
 Monitor PR #140 in gabriel/Schnaps again for the animated README demo. Check both macOS jobs on the latest head, fix any failures caused by this change, test, commit and push fixes, then monitor again. Leave the PR open and report the verified SHA and results.
+
+## Follow-up requests
+
+> Command Shift M doesn't work for me here.. why not?
+
+> Why does the loopiong Gif say S for measure
+
+> Yeah change the GIF caption to say S — Switch to Measure Area
+
+## Delegated prompt
+
+Monitor PR #140 in gabriel/Schnaps again for the updated GIF caption. Verify both macOS jobs on the latest commit, fix any failures caused by this change, test and push fixes, and monitor again. Leave the PR open and report the verified SHA and results.
