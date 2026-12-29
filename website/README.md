@@ -20,6 +20,8 @@ The clean drawing is `Assets/Previews/Schnaps-Drawing-Subject.png`, generated wi
 
 The logo is the approved transparent liquid-glass bottle in `Assets/Artwork/Schnaps-Liquid-Glass.png`. `swift Scripts/export-icon.swift` updates the website PNG, transparent favicon, and app icon together.
 
+Run `swift Scripts/export-social-preview.swift` from the repository root to rebuild the 1200 × 630 link preview from the logo and the Measure Area demo frame. The homepage uses it for Open Graph and large social cards. When the minimum macOS version changes, update both the download requirements and the SoftwareApplication data in `dist/index.html`.
+
 ## Appearance
 
 The site follows the system color scheme by default. The sun/moon icon button switches between light and dark, with an accessible action label and tooltip. Explicit choices persist locally. Before an override is chosen, the icon follows system appearance changes. The page still follows the system theme without JavaScript or local storage.

@@ -1,6 +1,6 @@
 import { backgroundEvent, updaterMetadata, versionPattern, excludesAnalytics, browserExclusion } from './analytics.mjs';
-const releases = 'https://github.com/rel-me/Schnaps/releases/';
-const legacyReleases = 'https://github.com/gabriel/Schnaps/releases/';
+const releases = 'https://github.com/gabriel/Schnaps/releases/';
+const alternateReleases = 'https://github.com/rel-me/Schnaps/releases/';
 const isPrefetch = request => /prefetch|prerender/i.test(`${request.headers.get('Sec-Purpose') ?? ''} ${request.headers.get('Purpose') ?? ''}`);
 const startsTransfer = (request, response) => request.method === 'GET' && !isPrefetch(request) &&
   (response.status === 200 || (response.status === 206 && /^bytes 0-/.test(response.headers.get('content-range') ?? '')));
@@ -8,10 +8,12 @@ const startsTransfer = (request, response) => request.method === 'GET' && !isPre
 export function createWorker(fetcher = fetch) {
   async function fetchRelease(path, options) {
     const response = await fetcher(releases + path, options);
-    // Keep serving downloads while the new GitHub path is being transferred.
-    if (response.status !== 404) return response;
+    // The manual HEAD for the latest release may hit a repository transfer
+    // before GitHub redirects to the versioned DMG. Only retry the known alias.
+    const moved = response.status === 301 && response.headers.get('location') === alternateReleases + path;
+    if (response.status !== 404 && !moved) return response;
     await response.body?.cancel();
-    return fetcher(legacyReleases + path, options);
+    return fetcher(alternateReleases + path, options);
   }
 
   return { async fetch(request, env, ctx) {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorker } from '../src/worker.mjs';
-const worker = createWorker(async () => new Response(null, { status: 302, headers: { location: 'https://github.com/rel-me/Schnaps/releases/download/v0.7.4/Schnaps.dmg' } }));
+const worker = createWorker(async () => new Response(null, { status: 302, headers: { location: 'https://github.com/gabriel/Schnaps/releases/download/v0.7.4/Schnaps.dmg' } }));
 
 function context({ fail = false } = {}) {
   const writes = [], pending = [];
@@ -18,22 +18,36 @@ function context({ fail = false } = {}) {
   };
 }
 
-test('downloads still resolve while the destination repository is unavailable', async () => {
+const latest = 'https://github.com/gabriel/Schnaps/releases/latest/download/Schnaps.dmg';
+const alternate = 'https://github.com/rel-me/Schnaps/releases/latest/download/Schnaps.dmg';
+
+for (const status of [301, 404]) {
+  test(`download resolves a repository move (HTTP ${status}) before the release redirect`, async () => {
+    const requests = [];
+    const worker = createWorker(async (url, options) => {
+      requests.push([url, options.method, options.redirect]);
+      return requests.length === 1
+        ? new Response(null, { status, headers: status === 301 ? { location: alternate } : {} })
+        : new Response(null, { status: 302, headers: { location: 'https://github.com/rel-me/Schnaps/releases/download/v0.7.4/Schnaps.dmg' } });
+    });
+    const c = context();
+    const response = await worker.fetch(new Request('https://getschnaps.com/download'), c.env, c.ctx);
+    assert.deepEqual(requests, [[latest, 'HEAD', 'manual'], [alternate, 'HEAD', 'manual']]);
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get('Location'), '/updates/artifacts/v0.7.4/Schnaps-0.7.4.dmg?source=direct');
+  });
+}
+
+test('an unexpected repository redirect is never followed', async () => {
   const requests = [];
-  const worker = createWorker(async (url) => {
+  const worker = createWorker(async url => {
     requests.push(url);
-    return requests.length === 1
-      ? new Response(null, { status: 404 })
-      : new Response(null, { status: 302, headers: { location: 'https://github.com/gabriel/Schnaps/releases/download/v0.7.4/Schnaps.dmg' } });
+    return new Response(null, { status: 301, headers: { location: 'https://example.com/Schnaps.dmg' } });
   });
   const c = context();
   const response = await worker.fetch(new Request('https://getschnaps.com/download'), c.env, c.ctx);
-  assert.deepEqual(requests, [
-    'https://github.com/rel-me/Schnaps/releases/latest/download/Schnaps.dmg',
-    'https://github.com/gabriel/Schnaps/releases/latest/download/Schnaps.dmg',
-  ]);
-  assert.equal(response.status, 302);
-  assert.equal(response.headers.get('Location'), '/updates/artifacts/v0.7.4/Schnaps-0.7.4.dmg?source=direct');
+  assert.deepEqual(requests, [latest]);
+  assert.equal(response.status, 503);
 });
 
 for (const [query, source] of [['?source=hero', 'hero'], ['?source=footer', 'footer'], ['?source=private-data&redirect=https://example.com', 'direct']]) {
