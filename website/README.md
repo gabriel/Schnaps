@@ -10,6 +10,14 @@ mise exec -- python3 -m http.server 5173 --directory website/dist
 
 Install the pinned tools with `mise trust && mise install` from the repository root (see the [source setup guide](../README.md#build-from-source)). Deploy from `website/` with `mise exec -- wrangler deploy`, using the authenticated Cloudflare account. `wrangler.jsonc` retains the existing custom domain. No secrets are stored in the website source. The download goes through `/download`, which resolves the latest stable alias to a first-party immutable archive proxy. Actual first-party transfer starts are counted separately in the multi-app dashboard.
 
+## Download checks
+
+Run `node website/check-download.mjs` from the repository root to check the public download. Add `--candidate` to run the local Worker against GitHub before deploying. Both checks request the homepage download link and verify that it redirects to a versioned, nonempty DMG with a matching filename. They use HEAD for the installer, so they do not start a download or count a transfer in Schnaps analytics.
+
+The **Mac download** GitHub Actions workflow runs the candidate check on pull requests that change the Worker or the check itself. It checks production hourly, on manual dispatch, and after a stable release. Release checks also require the new version and allow for the five-minute redirect cache. Repeated failures mark the workflow failed.
+
+If the redirect fails, check the response to `curl -I https://github.com/gabriel/Schnaps/releases/latest/download/Schnaps.dmg`. A repository move can add a 301 before the 302 that identifies the stable version. Check the repository URLs in `src/worker.mjs` and the release assets on GitHub. If only the installer check fails, inspect the versioned DMG on that release.
+
 ## Demo and branding
 
 The homepage animation renders the editorial drawing through the app’s unmodified `MeasurementView`, snapshot model, and edge detector. `Scripts/render-native-hover.swift` replays pointer movement, an area drag, and Space-to-pin directly into an offscreen native view. It does not launch or send input to another application. Every frame starts from the clean drawing source; no screen-capture cursor or cursor artwork is composited into the animation. High tolerance skips faint paper rules so both distance axes remain visible.
