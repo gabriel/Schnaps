@@ -1,34 +1,76 @@
 name: Swift
+
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: swift-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
+        # Only trusted events add a third build using the Tart VM's selected Xcode.
+        xcode: >-
+          ${{ fromJSON(
+            github.repository == 'gabriel/Schnaps' &&
+            github.actor == 'gabriel' && github.triggering_actor == 'gabriel' &&
+            ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+             (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/')) ||
+             (github.event_name == 'pull_request' &&
+              github.event.pull_request.user.login == 'gabriel' &&
+              github.event.pull_request.head.repo.full_name == github.repository)) &&
+            '["16.4", "26.3", "Tart"]' || '["16.4", "26.3"]') }}
         include:
           - xcode: '16.4'
             runner: macos-15
           - xcode: '26.3'
             runner: macos-26
-    runs-on: ${{ matrix.runner }}
+    runs-on: >-
+      ${{ matrix.xcode == 'Tart' &&
+          fromJSON('["self-hosted", "macOS", "ARM64", "tart-public", "schnaps-ci"]') ||
+          matrix.runner }}
+    timeout-minutes: 60
     env:
-      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
-      SCHNAPS_XCODE_VERSION: ${{ matrix.xcode }}
+      SCHNAPS_SIGN_IDENTITY: '-'
     steps:
-      - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v3
+      - name: Prepare the shared graphical session
+        if: runner.environment == 'self-hosted'
+        uses: gabriel/macos-release/runner-ci@529582b34627e676ec566834674115cdfc219c08
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Xcode
+        env:
+          XCODE: ${{ matrix.xcode }}
+        run: |
+          if [[ "$XCODE" == Tart ]]; then
+            echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
+          else
+            echo "DEVELOPER_DIR=/Applications/Xcode_${XCODE}.app/Contents/Developer" >> "$GITHUB_ENV"
+            echo "SCHNAPS_XCODE_VERSION=$XCODE" >> "$GITHUB_ENV"
+          fi
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
         with:
           version: "2026.8.8"
+          cache: ${{ runner.environment != 'self-hosted' }}
       - name: Check Xcode and resolve dependencies
         run: mise run setup
+      - name: Compile tests before taking the shared graphical session lock
+        if: runner.environment == 'self-hosted'
+        run: swift build --build-tests --jobs 2
       - name: Test app, release tooling, and website
         env:
           SCHNAPS_TEST_UI: "1"
-        run: mise run test
+        run: ${{ runner.environment == 'self-hosted' && 'runner-ci-session' || '' }} mise run test
       - name: Build native application
         run: swift Scripts/build-app.swift
       - name: Verify separate debug app packaging
@@ -65,7 +107,7 @@ jobs:
           test -s build/Schnaps.app/Contents/Resources/Acknowledgements/FontAwesome-Metadata-MIT.txt
           test -s build/Schnaps.app/Contents/Resources/Acknowledgements/HTML-Entities.txt
       - name: Verify compiled icon appearances
-        if: matrix.xcode == '26.3'
+        if: matrix.xcode != '16.4'
         run: |
           xcrun assetutil --info build/Schnaps.app/Contents/Resources/Assets.car | python3 -c 'import json,sys; icons=[x for x in json.load(sys.stdin) if x.get("AssetType")=="IconImageStack" and x.get("Name")=="Schnaps"]; assert {"NSAppearanceNameAqua", "NSAppearanceNameDarkAqua", "ISAppearanceTintable"} <= {x.get("Appearance") for x in icons}'
       - name: Verify isolated development app packaging
@@ -82,7 +124,7 @@ jobs:
           assert 'SUPublicEDKey' not in info
           PYTHON
           codesign --verify --deep --strict build/SchnapsDebug.app
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Schnaps-macOS-Xcode-${{ matrix.xcode }}
           path: build/Schnaps.app
