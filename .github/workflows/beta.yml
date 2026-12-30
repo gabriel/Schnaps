@@ -1,0 +1,36 @@
+name: Beta
+run-name: Beta ${{ github.event.workflow_run.head_sha || github.sha }} (${{ inputs.verify_only && 'verify' || github.event_name }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Verify the release runner without publishing
+        type: boolean
+        default: false
+  workflow_run:
+    workflows: [Swift]
+    branches: [main]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  beta:
+    name: Host beta
+    if: >-
+      github.repository == 'gabriel/Schnaps' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'gabriel' && github.triggering_actor == 'gabriel' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_sha == github.sha &&
+        github.event.workflow_run.conclusion == 'success'))
+    runs-on: tart-beta-schnaps
+    timeout-minutes: 720
+    steps:
+      # The isolated listener passes only the GitHub run ID and attempt.
+      # The signing host independently verifies the workflow, branch, SHA and CI.
+      - name: Request beta from the Mac release host
+        run: '"$BETA_CLIENT"'
