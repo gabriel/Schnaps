@@ -217,6 +217,66 @@ extension OverlayStartupTests {
         #expect(overlay.isActive == !switchTools)
     }
 
+    @Test(.enabled(if: TestSession.screenCapture), .timeLimit(.minutes(1)))
+    func liveSamplingSeesTheDesktopBehindMeasurementAndDesignCanvases() async throws {
+        _ = NSApplication.shared
+        try #require(CGPreflightScreenCaptureAccess())
+        let screen = try #require(NSScreen.screens.first)
+        let display = DesignTools.displayID(screen)
+        let defaults = UserDefaults.standard
+        let previousFreeze = defaults.object(forKey: PreferenceKey.freezeScreen)
+        defaults.set(false, forKey: PreferenceKey.freezeScreen)
+        defer { defaults.set(previousFreeze, forKey: PreferenceKey.freezeScreen) }
+
+        let panel = NSPanel(contentRect: CGRect(x: screen.frame.minX + 40, y: screen.frame.maxY - 260,
+            width: 240, height: 200), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.hasShadow = false
+        panel.backgroundColor = .green
+        panel.orderFrontRegardless()
+        defer { panel.close() }
+        // The horizontal run through this solid window must cross the vertical line at x = 150.
+        let point = CGPoint(x: 90, y: 150)
+        func rightEdge(_ snapshot: ScreenSnapshot?) -> CGFloat {
+            snapshot?.dimensions(at: point, tolerance: 12)?.horizontal.end.x ?? 0
+        }
+
+        let overlay = OverlayController()
+        defer { overlay.stop() }
+        overlay.toggle(mode: .findDimensions)
+        let window = try #require(overlay.windows.first { $0.displayID == display })
+        let view = window.measurementView
+        view.initializePointer(at: screen.frame.desktopPoint(from: point))
+        for _ in 0..<100 where view.captureSnapshot == nil { try await Task.sleep(for: .milliseconds(30)) }
+        let first = try #require(view.captureSnapshot)
+        #expect(rightEdge(first) > 240)
+        view.pinnedDistances = [DimensionSpan(start: CGPoint(x: 150, y: 90), end: CGPoint(x: 150, y: 210))]
+        window.displayIfNeeded()
+        for _ in 0..<100 where view.captureSnapshot?.image === first.image {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(view.captureSnapshot?.image !== first.image)
+        #expect(rightEdge(view.captureSnapshot) > 240)
+        overlay.stop()
+
+        let suite = UUID().uuidString
+        let isolated = try #require(UserDefaults(suiteName: suite))
+        defer { isolated.removePersistentDomain(forName: suite) }
+        let tools = DesignTools(defaults: isolated)
+        let controller = DesignToolsController(state: tools)
+        defer { controller.stop() }
+        tools.add(.guides, screen: screen)
+        tools.update { $0.vertical = true; $0.x = 150 }
+        let canvas = try #require(NSApp.windows.compactMap { $0.contentView as? DesignCanvas }
+            .first { $0.state === tools && $0.display == screen })
+        canvas.window?.displayIfNeeded()
+        let visible = try await ScreenSnapshot.capture()
+        #expect(rightEdge(visible[display]) < 160)
+        controller.activate(.loupe)
+        for _ in 0..<100 where canvas.snapshot?() == nil { try await Task.sleep(for: .milliseconds(30)) }
+        #expect(rightEdge(canvas.snapshot?()) > 240)
+    }
+
     @Test(.enabled(if: TestSession.screenCapture),
           .timeLimit(.minutes(1)))
     func windowServerCopyStressKeepsOldRulerPixelsOffTheDisplayAndOutOfTheExport() async throws {

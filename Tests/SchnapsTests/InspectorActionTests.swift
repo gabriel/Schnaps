@@ -238,10 +238,22 @@ extension OverlayStartupTests {
         tools.retinaPreview = true
         for _ in 0..<100 where captures == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(captures > 0)
-        tools.hide()
+        let canvas = try #require(NSApp.windows.compactMap { $0.contentView as? DesignCanvas }
+            .first { $0.state === tools && DesignTools.displayID($0.display) == display })
+        #expect(canvas.snapshot?() != nil)
+        // Disabling the last pixel consumer must restore a transparent screen marker.
+        tools.retinaPreview = false
+        #expect(tools.hasVisibleMarkers)
+        #expect(canvas.snapshot?() == nil)
         let stopped = captures
         try await Task.sleep(for: .milliseconds(300))
         #expect(captures == stopped)
+        controller.activate(.loupe)
+        for _ in 0..<100 where canvas.snapshot?() == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(canvas.snapshot?() != nil)
+        controller.activate(.loupe)
+        #expect(tools.hasVisibleMarkers && canvas.snapshot?() == nil)
+        tools.hide()
     }
 
     @Test func screenInspectorGeometryAndGrid() async throws {

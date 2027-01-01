@@ -5,6 +5,8 @@ import AppKit
 import MeasurementCore
 
 struct ScreenSnapshot: Sendable {
+    typealias Capture = @MainActor () async throws -> [CGDirectDisplayID: ScreenSnapshot]
+
     let image: CGImage
     let pixels: PixelBuffer
     let scaleX: CGFloat
@@ -42,9 +44,21 @@ struct ScreenSnapshot: Sendable {
         return result
     }
 
-    @MainActor
-    static func capture() async throws -> [CGDirectDisplayID: ScreenSnapshot] {
+    @MainActor static func capture() async throws -> [CGDirectDisplayID: ScreenSnapshot] {
+        try await capture(behind: [])
+    }
+
+    /// Live tools must not measure their own lines or repeatedly magnify/filter the previous frame.
+    /// Keep ordinary windows (including Schnaps previews) in the sample.
+    @MainActor static func sample() async throws -> [CGDirectDisplayID: ScreenSnapshot] {
+        let canvases = NSApp.windows.filter { $0.isVisible && ($0 is OverlayWindow || $0 is DesignPanel) }
+        return try await capture(behind: Set(canvases.map(\.windowNumber)))
+    }
+
+    @MainActor private static func capture(behind canvases: Set<Int>) async throws -> [CGDirectDisplayID: ScreenSnapshot] {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        // Widen the ScreenCaptureKit ID. AppKit window numbers can be negative or outside UInt32.
+        let overlays = content.windows.filter { canvases.contains(Int($0.windowID)) }
         var snapshots: [CGDirectDisplayID: ScreenSnapshot] = [:]
         for screen in NSScreen.screens {
             guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value,
@@ -54,7 +68,7 @@ struct ScreenSnapshot: Sendable {
             config.height = Int(screen.frame.height * screen.backingScaleFactor)
             config.showsCursor = false
             config.captureResolution = .best
-            let filter = SCContentFilter(display: display, excludingWindows: [])
+            let filter = SCContentFilter(display: display, excludingWindows: overlays)
             try Task.checkCancellation()
             let logicalSize = screen.frame.size
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)

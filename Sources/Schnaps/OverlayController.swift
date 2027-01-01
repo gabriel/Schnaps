@@ -37,7 +37,8 @@ final class OverlayController: NSObject {
     private var pendingActivation: Task<Void, Never>?
     private var session: Session?
     private var pins: [MeasurementMode: [CGDirectDisplayID: Pins]] = [:]
-    private let captureScreens: @MainActor () async throws -> [CGDirectDisplayID: ScreenSnapshot]
+    private let captureScreens: ScreenSnapshot.Capture
+    private let sampleScreens: ScreenSnapshot.Capture
     private let canCapture: @MainActor () -> Bool
     private let exportScreenshot: @MainActor (ScreenSnapshot, CGRect, Bool, Bool) throws -> Void
     var onActivationChanged: ((Bool) -> Void)?
@@ -46,7 +47,7 @@ final class OverlayController: NSObject {
     var isActive: Bool { session != nil }
 
     init(
-        captureScreens: @escaping @MainActor () async throws -> [CGDirectDisplayID: ScreenSnapshot] = ScreenSnapshot.capture,
+        captureScreens: ScreenSnapshot.Capture? = nil,
         canCapture: @escaping @MainActor () -> Bool = {
             ScreenRecordingPermission.shared.refresh()
             return ScreenRecordingPermission.shared.granted
@@ -55,7 +56,8 @@ final class OverlayController: NSObject {
             _ = try ScreenshotExport.export(snapshot: snapshot, region: region, copy: copy, togglePadding: togglePadding)
         }
     ) {
-        self.captureScreens = captureScreens
+        self.captureScreens = captureScreens ?? ScreenSnapshot.capture
+        self.sampleScreens = captureScreens ?? ScreenSnapshot.sample
         self.canCapture = canCapture
         self.exportScreenshot = exportScreenshot
         super.init()
@@ -233,13 +235,13 @@ final class OverlayController: NSObject {
 
     private func startLiveCapture(in session: Session) {
         guard !session.freeze, session.mode == .findDimensions, session.export == nil, canCapture() else { return }
-        session.liveCapture = Task { [weak self, weak session, captureScreens] in
+        session.liveCapture = Task { [weak self, weak session, sampleScreens] in
             while !Task.isCancelled {
                 do {
                     try await Task.sleep(for: .milliseconds(250))
                     guard session != nil, self?.session === session else { return }
                     guard session?.windows.contains(where: { $0.measurementView.wantsLiveSnapshot }) == true else { continue }
-                    let frames = try await captureScreens()
+                    let frames = try await sampleScreens()
                     guard let session, self?.session === session, !Task.isCancelled else { return }
                     for window in session.windows {
                         if let frame = frames[window.displayID] { window.measurementView.updateSnapshot(frame) }
