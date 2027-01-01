@@ -62,10 +62,15 @@ import Testing
   let data = ColorPalette.aco(colors)
   #expect(try ColorPalette.readACO(data).map(\.hex) == colors.map(\.hex))
   let v1Length = 4 + 10 * colors.count
+  #expect(try ColorPalette.readACO(data.prefix(v1Length)).map(\.hex) == colors.map(\.hex))
   #expect(
     try ColorPalette.readACO(data.subdata(in: v1Length..<data.count)).map(\.hex)
       == colors.map(\.hex))
   #expect(throws: TextCodecError.self) { try ColorPalette.readACO(Data(data.prefix(7))) }
+  #expect(throws: TextCodecError.self) { try ColorPalette.readACO(data.dropLast()) }
+  var nonRGB = data
+  nonRGB[v1Length + 5] = 2
+  #expect(throws: TextCodecError.self) { try ColorPalette.readACO(nonRGB) }
   #expect(throws: TextCodecError.self) { try ColorPalette.readACO(Data([0, 3, 0, 0])) }
   #expect(InspectorColor(hex: "#aabbcc")?.formatted("Short hex") == "#ABC")
   #expect(InspectorColor(hex: "#123456")?.formatted("Short hex") == "#123456")
