@@ -14,6 +14,17 @@ extension CGRect {
 }
 
 extension DesignMarker {
+  static let rulerHalfWidth = 18.0
+  static let caliperReach = 70.0
+
+  /// Rulers store their length and optional square extension, not an axis-aligned rectangle.
+  var rulerBounds: CGRect {
+    let reach = calipers ? Self.caliperReach : Self.rulerHalfWidth
+    let shape = CGRect(x: 0, y: -reach, width: width, height: reach + max(reach, square ? height : 0))
+    let transform = CGAffineTransform(translationX: x, y: y).rotated(by: angle * .pi / 180)
+    return shape.applying(transform).insetBy(dx: -1, dy: -1)
+  }
+
   /// Marker coordinates use the owning display's top-left, in logical points.
   func projected(from source: CGRect, to target: CGRect) -> DesignMarker {
     var result = self
@@ -62,8 +73,8 @@ extension DesignMarker {
       if DesignGeometry.distance(point, toSegmentFrom: start, to: end) < 24 { return true }
       if calipers {
         for endpoint in [start, end] {
-          let a = DesignGeometry.endpoint(origin: endpoint, length: 70, degrees: angle + 90)
-          let b = DesignGeometry.endpoint(origin: endpoint, length: 70, degrees: angle - 90)
+          let a = DesignGeometry.endpoint(origin: endpoint, length: Self.caliperReach, degrees: angle + 90)
+          let b = DesignGeometry.endpoint(origin: endpoint, length: Self.caliperReach, degrees: angle - 90)
           if DesignGeometry.distance(point, toSegmentFrom: a, to: b) < 10 { return true }
         }
       }

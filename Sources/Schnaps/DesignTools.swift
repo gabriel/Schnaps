@@ -882,6 +882,9 @@ final class DesignToolsController {
     }
     state.error = nil
     let vision = marker.tool == .screens ? state.vision : .normal
+    let canvas = windows.compactMap { $0.contentView as? DesignCanvas }
+      .first { DesignTools.displayID($0.display) == marker.display }
+    let region = canvas?.captureRegion(for: marker) ?? marker.rect
     exportTask = Task {
       defer { if !Task.isCancelled { exportTask = nil } }
       do {
@@ -905,7 +908,7 @@ final class DesignToolsController {
               image: image, pixels: pixels, scaleX: snapshot.scaleX, scaleY: snapshot.scaleY)
           }
         }
-        try export(snapshot, marker.rect, copy)
+        try export(snapshot, region, copy)
       } catch { if !Task.isCancelled { state.error = error.localizedDescription } }
     }
   }

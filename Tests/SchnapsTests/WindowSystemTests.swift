@@ -3,6 +3,48 @@ import Testing
 @testable import Schnaps
 
 extension OverlayStartupTests {
+    @Test(.enabled(if: TestSession.visibleWindows), .timeLimit(.minutes(1)))
+    func markerScreenshotsCoverRotatedRulersAndFullGuideLines() async throws {
+        _ = NSApplication.shared
+        let screen = try #require(NSScreen.screens.first)
+        let display = DesignTools.displayID(screen)
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let permission = ScreenRecordingPermission(defaults: defaults, preflight: { true })
+        let tools = DesignTools(defaults: defaults, windowSystem: WindowSystem(permission: permission))
+        let frame = try testSnapshot()
+        var regions = [CGRect]()
+        let controller = DesignToolsController(state: tools, captureScreens: { [display: frame] },
+            export: { _, region, _ in regions.append(region) })
+        defer { controller.stop() }
+
+        func capture() async throws -> CGRect {
+            let count = regions.count
+            tools.capture?(true)
+            for _ in 0..<100 where regions.count == count { try await Task.sleep(for: .milliseconds(5)) }
+            try #require(regions.count == count + 1)
+            return regions[count]
+        }
+        tools.add(.ruler, screen: screen)
+        tools.update {
+            $0.x = 150; $0.y = 100; $0.width = 100; $0.angle = 180
+            $0.calipers = true; $0.square = true; $0.height = 85
+        }
+        let ruler = try await capture()
+        #expect(ruler.contains(CGPoint(x: 50, y: 169)))
+        #expect(ruler.contains(CGPoint(x: 90, y: 15)))
+        tools.add(.guides, screen: screen)
+        tools.update { $0.x = 85; $0.y = 110 }
+        let horizontal = try await capture()
+        #expect(horizontal.contains(CGPoint(x: 0, y: 110)))
+        #expect(horizontal.contains(CGPoint(x: 199, y: 110)))
+        tools.update { $0.vertical = true }
+        let vertical = try await capture()
+        #expect(vertical.contains(CGPoint(x: 85, y: 0)))
+        #expect(vertical.contains(CGPoint(x: 85, y: 199)))
+    }
+
     @Test func refreshWindowsDiscardsLateResponsesAndRevokedAccess() async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

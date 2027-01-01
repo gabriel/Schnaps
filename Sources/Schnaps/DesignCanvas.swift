@@ -202,7 +202,8 @@ final class DesignCanvas: NSView {
       let origin = CGPoint(x: marker.x, y: marker.y)
       let preferred = CGRect(x: label.minX, y: label.midY - size.height / 2,
         width: size.width, height: size.height)
-      let gap: CGFloat = marker.tool == .ruler ? (marker.calipers ? 74 : 22) : 8
+      let reach = marker.calipers ? DesignMarker.caliperReach : DesignMarker.rulerHalfWidth
+      let gap: CGFloat = marker.tool == .ruler ? reach + 4 : 8
       group = RulerCaptionPlacement.rect(preferred: preferred, origin: origin,
         angle: marker.tool == .ruler ? marker.angle : marker.vertical ? 90 : 0,
         bounds: bounds, avoiding: controls, gap: gap,
@@ -251,6 +252,26 @@ final class DesignCanvas: NSView {
   }
   func markerLabelRects(for marker: DesignMarker) -> [CGRect] {
     [markerLabelRect(for: marker)].compactMap { $0 } + secondaryCaptions(for: marker).map { $0.1 }
+  }
+  func captureRegion(for marker: DesignMarker) -> CGRect {
+    var region: CGRect
+    switch marker.tool {
+    case .ruler:
+      region = marker.rulerBounds
+      if state.editing && !marker.locked {
+        for point in [marker.rect.origin, marker.end] {
+          region = region.union(CGRect(x: point.x - 7, y: point.y - 7, width: 14, height: 14))
+        }
+      }
+    case .guides:
+      region = marker.vertical
+        ? CGRect(x: marker.x - 1, y: 0, width: 2, height: bounds.height)
+        : CGRect(x: 0, y: marker.y - 1, width: bounds.width, height: 2)
+    default:
+      return marker.rect
+    }
+    if state.visible, marker.isVisible, let label = markerLabelRect(for: marker) { region = region.union(label) }
+    return region
   }
   func removeButtonRect(for marker: DesignMarker) -> CGRect? {
     guard state.editing, !marker.locked, let label = markerLabelRect(for: marker) else { return nil }
@@ -422,7 +443,8 @@ final class DesignCanvas: NSView {
     transform.rotate(byDegrees: marker.angle)
     transform.concat()
     color.withAlphaComponent(0.10).setFill()
-    NSBezierPath(rect: CGRect(x: 0, y: -18, width: marker.width, height: 36)).fill()
+    let halfWidth = DesignMarker.rulerHalfWidth
+    NSBezierPath(rect: CGRect(x: 0, y: -halfWidth, width: marker.width, height: 2 * halfWidth)).fill()
     line(.zero, CGPoint(x: marker.width, y: 0), color: color)
     let unit = rulerUnits(for: marker).perPoint
     let units = marker.width * unit
@@ -435,12 +457,12 @@ final class DesignCanvas: NSView {
     if marker.marks {
       for fraction in [0.25, 1.0 / 3, 0.5, 2.0 / 3, 0.61803398875, 0.75] {
         let x = marker.width * fraction
-        line(CGPoint(x: x, y: -18), CGPoint(x: x, y: 18), color: color.withAlphaComponent(0.5))
+        line(CGPoint(x: x, y: -halfWidth), CGPoint(x: x, y: halfWidth), color: color.withAlphaComponent(0.5))
       }
     }
     if marker.calipers {
       for x in [0.0, marker.width] {
-        line(CGPoint(x: x, y: -70), CGPoint(x: x, y: 70), color: color)
+        line(CGPoint(x: x, y: -DesignMarker.caliperReach), CGPoint(x: x, y: DesignMarker.caliperReach), color: color)
       }
     }
     if marker.square {
