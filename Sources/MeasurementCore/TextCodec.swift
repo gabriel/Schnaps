@@ -41,13 +41,21 @@ public enum TextCodec {
       return "\""
         + text.unicodeScalars.map { s in
           switch s.value {
-          case 10: "\\n"
-          case 13: "\\r"
+          case 7: "\\a"
+          case 8: "\\b"
           case 9: "\\t"
-          case 0: "\\000"
+          case 10: "\\n"
+          case 11: "\\v"
+          case 12: "\\f"
+          case 13: "\\r"
           case 34: "\\\""
+          case 63: "\\?"  // Prevent C trigraphs such as ??/ from changing the literal.
           case 92: "\\\\"
           case 32...126: String(s)
+          case 0...31, 127...159:
+            // C before C23 rejects control characters in universal character names.
+            // Three octal digits per UTF-8 byte keep a following digit separate.
+            String(s).utf8.map { String(format: "\\%03o", UInt32($0)) }.joined()
           case 0...0xffff: String(format: "\\u%04X", s.value)
           default: String(format: "\\U%08X", s.value)
           }

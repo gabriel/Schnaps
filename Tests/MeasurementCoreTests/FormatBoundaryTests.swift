@@ -10,6 +10,18 @@ import Testing
     }
 }
 
+@Test func cStringsAvoidControlCharacterNamesAndTrigraphs() throws {
+    let controls = "\u{7}\u{8}\u{B}\u{C}\u{1B}7\u{7F}\u{80}\u{9F}0"
+    let encoded = TextCodec.encode(controls, as: .cString)
+    #expect(encoded == #""\a\b\v\f\0337\177\302\200\302\2370""#)
+    #expect(try TextCodec.decode(encoded, from: .cString) == controls)
+
+    let punctuation = "??/ ??= ???) ??! ??< ??- ??' ??( ??>"
+    let literal = TextCodec.encode(punctuation, as: .cString)
+    #expect(!literal.contains("??"))
+    #expect(try TextCodec.decode(literal, from: .cString) == punctuation)
+}
+
 @Test func urlDecodingPreservesAllUTF8BytesAndLiteralPlusSigns() throws {
     let input = "\u{FEFF}A\u{0}😀+\u{FEFF}"
     #expect(TextCodec.encode(input, as: .url) == "%EF%BB%BFA%00%F0%9F%98%80%2B%EF%BB%BF")

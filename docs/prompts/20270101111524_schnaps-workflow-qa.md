@@ -19,3 +19,7 @@ Xcode 26.3 also failed in job 164728749931 on the leading Unicode byte order mar
 ## Delegated follow-up
 
 Monitor the updated head of PR #146 after the fractional-scale crop fix and the window test adjustment. Verify all three macOS jobs through completion on the latest head. Investigate and fix any failures caused by these changes, test and push any necessary fixes, and recheck until green. Leave the PR open and report the verified head and results. This follow-up is logged.
+
+## Delegated follow-up
+
+Recheck PR #146 after the C string portability fix. Verify the latest pushed SHA, monitor all three macOS jobs through completion, and investigate and fix any failures caused by the changes. Test and push any needed fixes, recheck the new head and report the verified SHA and results. Leave the PR open. This follow-up is logged.
