@@ -240,8 +240,15 @@ extension OverlayStartupTests {
         func rightEdge(_ snapshot: ScreenSnapshot?) -> CGFloat {
             snapshot?.dimensions(at: point, tolerance: 12)?.horizontal.end.x ?? 0
         }
+        func greenChannel(_ frame: ScreenSnapshot) -> UInt8 {
+            let x = Int(point.x * frame.scaleX), y = Int(point.y * frame.scaleY)
+            return frame.pixels.bytes[(y * frame.pixels.width + x) * 4 + 1]
+        }
 
-        let overlay = OverlayController()
+        let cleanDesktop = try await ScreenSnapshot.capture()
+        let reference = greenChannel(try #require(cleanDesktop[display]))
+        var exported: UInt8?
+        let overlay = OverlayController(exportScreenshot: { frame, _, _, _ in exported = greenChannel(frame) })
         defer { overlay.stop() }
         overlay.toggle(mode: .findDimensions)
         let window = try #require(overlay.windows.first { $0.displayID == display })
@@ -257,7 +264,14 @@ extension OverlayStartupTests {
         }
         #expect(view.captureSnapshot?.image !== first.image)
         #expect(rightEdge(view.captureSnapshot) > 240)
-        overlay.stop()
+        let live = try #require(view.captureSnapshot)
+        #expect(greenChannel(first) == reference)
+        #expect(greenChannel(live) == reference)
+        try drawArea(CGRect(x: 70, y: 90, width: 60, height: 80), in: window)
+        try sendKey("c", code: 8, to: window)
+        for _ in 0..<100 where overlay.isActive { try await Task.sleep(for: .milliseconds(30)) }
+        #expect(exported == reference)
+        try #require(!overlay.isActive)
 
         let suite = UUID().uuidString
         let isolated = try #require(UserDefaults(suiteName: suite))

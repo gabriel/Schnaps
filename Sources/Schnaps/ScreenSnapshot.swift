@@ -48,7 +48,8 @@ struct ScreenSnapshot: Sendable {
         try await capture(behind: [])
     }
 
-    /// Live tools must not measure their own lines or repeatedly magnify/filter the previous frame.
+    /// Even an empty measurement canvas has a hit-testable backing that darkens captured colors.
+    /// Live tools also need to avoid sampling their own lines or magnifying the previous frame.
     /// Keep ordinary windows (including Schnaps previews) in the sample.
     @MainActor static func sample() async throws -> [CGDirectDisplayID: ScreenSnapshot] {
         let canvases = NSApp.windows.filter { $0.isVisible && ($0 is OverlayWindow || $0 is DesignPanel) }
