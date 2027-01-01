@@ -512,7 +512,8 @@ extension OverlayStartupTests {
         }
         let fixture = NSBitmapImageRep(cgImage: try testSnapshot().image)
         try fixture.representation(using: .png, properties: [:])?.write(to: file)
-        let permission = ScreenRecordingPermission(defaults: defaults, preflight: { true })
+        var allowed = true
+        let permission = ScreenRecordingPermission(defaults: defaults, preflight: { allowed })
         let tools = DesignTools(defaults: defaults, windowSystem: WindowSystem(permission: permission,
             shareable: { [DesignWindow(id: 15, title: "Test window")] }))
         let model = ImagePreview(pasteboard: board, dialogs: FileDialogs(choose: { _ in file }),
@@ -537,6 +538,15 @@ extension OverlayStartupTests {
             await model.readWindow()
             #expect(model.image?.size.width == 99 && model.error == nil)
             try await ui.press("Move")
+            allowed = false
+            try await ui.press("Refresh Windows")
+            await tools.windowRefresh?.value
+            #expect(model.windowListError?.contains("Screen Recording") == true)
+            #expect(model.windowID == nil && !model.live && model.image == nil)
+            allowed = true
+            try await ui.press("Refresh Windows")
+            await tools.windowRefresh?.value
+            #expect(model.windowListError == nil && tools.availableWindows.map(\.id) == [15])
         }
     }
 
