@@ -379,7 +379,7 @@ final class MeasurementView: NSView {
                 detectSelectedArea()
             }
         }
-        if dragging, selection != nil {
+        if selection != nil || heldDimensions != nil || pendingDimensionPoint != nil {
             (window as? OverlayWindow)?.focusSelection()
         }
         dragging = false

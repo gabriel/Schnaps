@@ -298,17 +298,15 @@ struct OverlayStartupTests {
         let expected = CGRect(x: 100, y: 100, width: 40, height: 30)
         #expect(view.selection == (drag ? expected : nil))
         #expect(view.heldDimensions == nil)
-        if drag {
-            // A quick copy must reach the selection even before the first frame arrives.
-            var copied: CGRect?
-            view.onCapture = { region, copy, _ in if copy { copied = region } }
-            #expect(window.isKeyWindow)
-            #expect(window.firstResponder === view)
-            window.sendEvent(try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
-                modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                characters: "c", charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8)))
-            #expect(copied == expected)
-        }
+        // A quick copy must reach the selection even before the first frame arrives.
+        var copied: CGRect?
+        view.onCapture = { region, copy, _ in if copy { copied = region } }
+        #expect(window.isKeyWindow)
+        #expect(window.firstResponder === view)
+        window.sendEvent(try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            characters: "c", charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8)))
+        #expect(copied == (drag ? expected : nil))
         _ = await captures.next()
         #expect(view.captureSnapshot != nil)
         if drag {
@@ -316,6 +314,7 @@ struct OverlayStartupTests {
         } else {
             #expect(view.heldDimensions == snapshot.dimensions(at: start, tolerance: MeasurementPreferences.tolerance))
             #expect(view.heldDimensions != nil)
+            #expect(copied == view.heldDimensions?.rect)
         }
     }
 

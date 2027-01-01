@@ -167,7 +167,9 @@ final class OverlayController: NSObject {
     private func focusWindows(in session: Session, activate: Bool) {
         for window in session.windows { window.acceptsMeasurementFocus = true }
         if activate { NSApp.activate(ignoringOtherApps: true) }
-        let target = session.windows.first { $0.isKeyWindow && $0.measurementView.selection != nil }
+        let target = session.windows.first {
+            $0.isKeyWindow && ($0.measurementView.selection != nil || $0.measurementView.heldDimensions != nil)
+        }
             ?? session.windows.first { $0.frame.contains(NSEvent.mouseLocation) }
             ?? session.windows.first
         target?.makeKeyAndOrderFront(nil)
@@ -316,8 +318,8 @@ final class OverlayWindow: NSPanel {
     }
 
     func focusSelection() {
-        // A drag can finish before the frozen frame arrives. Let the nonactivating
-        // panel receive shortcuts now. Export already waits for the first frame.
+        // A click or drag can finish before the frozen frame arrives. Give its
+        // nonactivating panel the next keystroke while the measurement finishes.
         acceptsMeasurementFocus = true
         makeKey()
         makeFirstResponder(measurementView)
