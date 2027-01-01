@@ -184,6 +184,7 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
         if(position==='fixed'||position==='sticky') {
           const rect=element.getBoundingClientRect(),bottom=parseFloat(style.bottom);
           records.push({element,style:element.getAttribute('style'),position,rect,bottom,
+            width:style.width,height:style.height,
             bottomAnchored:position==='fixed'&&Number.isFinite(bottom)&&rect.top>innerHeight/2&&Math.abs(rect.bottom+bottom-innerHeight)<3});
         }
       }
@@ -201,13 +202,15 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
         if(item.position==='sticky') {
           element.style.setProperty('inset','auto','important');
         } else {
-          const parent=element.offsetParent,parentRect=parent?.getBoundingClientRect();
-          const baseX=parentRect?parentRect.left+scrollX+(parent.clientLeft||0):0;
-          const baseY=parentRect?parentRect.top+scrollY+(parent.clientTop||0):0;
-          const top=item.bottomAnchored?pageHeight-item.rect.height-item.bottom:item.rect.top;
-          for(const [property,value] of Object.entries({top:(top-baseY)+'px',left:(item.rect.left-baseX)+'px',right:'auto',bottom:'auto',width:item.rect.width+'px',height:item.rect.height+'px','box-sizing':'border-box'})) {
+          // The original rect already includes margins and transforms. Measure the new
+          // origin with both intact, then move the box by the remaining difference.
+          for(const [property,value] of Object.entries({top:'0px',left:'0px',right:'auto',bottom:'auto',width:item.width,height:item.height})) {
             element.style.setProperty(property,value,'important');
           }
+          const origin=element.getBoundingClientRect();
+          const top=item.bottomAnchored?pageHeight-item.rect.height-item.bottom:item.rect.top;
+          element.style.setProperty('top',(top-origin.top-scrollY)+'px','important');
+          element.style.setProperty('left',(item.rect.left-origin.left-scrollX)+'px','important');
         }
       }
       const width=page.scrollWidth, height=page.scrollHeight;

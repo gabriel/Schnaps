@@ -77,7 +77,10 @@ extension OverlayStartupTests {
       <!doctype html><style>
       html {scroll-behavior:smooth} body {margin:0} div {height:200px}
       header {position:fixed;top:0;width:100%;height:20px;background:black}
-      </style><header></header>
+      output {position:fixed;left:50%;top:60px;transform:translate(-50%,-50%);
+              width:80px;height:20px;margin-left:4px;background:black}
+      footer {position:fixed;right:12px;bottom:0;width:32px;height:24px;background:black}
+      </style><header></header><output></output><footer></footer>
       <div style="background:red"></div><div style="background:lime"></div>
       <div style="background:blue;height:130px"></div>
       """, baseURL: nil)
@@ -114,8 +117,16 @@ extension OverlayStartupTests {
       #expect(abs(color.greenComponent - target.greenComponent) < 0.25)
       #expect(abs(color.blueComponent - target.blueComponent) < 0.25)
     }
+    // The translated badge stays centered once. The footer appears only at the page bottom.
+    for (x, y, expected) in [(contentWidth / 2 + 32, 65, CGFloat(0)),
+                             (contentWidth / 2 - 60, 55, 1),
+                             (contentWidth - 24, 190, 1), (contentWidth - 24, 526, 0)] {
+      let color = try #require(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+      #expect(abs(color.redComponent - expected) < 0.25
+        && color.greenComponent < 0.25 && color.blueComponent < 0.25, "Wrong fixed element at \(x), \(y)")
+    }
     let restored = try await view.evaluateJavaScript(
-      "scrollY === 100 && !document.querySelector('header').hasAttribute('style')")
+      "scrollY === 100 && !document.querySelector('header[style],output[style],footer[style]')")
     #expect(restored as? Bool == true)
     let pdfURL = folder.appendingPathComponent("page.pdf")
     try await export(png: false, to: pdfURL)
