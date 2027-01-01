@@ -235,6 +235,12 @@ final class MeasurementView: NSView {
         } else { liveDimensions = nil }
     }
 
+    private func clearReading() {
+        pendingDimensionPoint = nil
+        heldDimensions = nil
+        liveDimensions = nil
+    }
+
     private func rounded(_ point: CGPoint) -> CGPoint {
         CGPoint(x: (min(max(point.x, 0), bounds.width) * scale).rounded() / scale,
                 y: (min(max(point.y, 0), bounds.height) * scale).rounded() / scale)
@@ -292,8 +298,7 @@ final class MeasurementView: NSView {
             return
         }
         dragMode = .create
-        pendingDimensionPoint = nil
-        heldDimensions = nil
+        clearReading()
         selection = nil
         needsDisplay = true
     }
@@ -309,7 +314,9 @@ final class MeasurementView: NSView {
         if let drag = controlDrag {
             let dx = point.x - anchor.x, dy = point.y - anchor.y
             if case .guide(let index) = drag.target {
-                guides[index].position = drag.position + (guides[index].vertical ? dx : dy)
+                let vertical = guides[index].vertical
+                let position = drag.position + (vertical ? dx : dy)
+                guides[index].position = max(0, min(position, vertical ? bounds.width : bounds.height))
             } else {
                 let minX = drag.spans.map { min($0.start.x, $0.end.x) }.min() ?? 0
                 let maxX = drag.spans.map { max($0.start.x, $0.end.x) }.max() ?? 0
@@ -400,9 +407,7 @@ final class MeasurementView: NSView {
         original = nil
         dragMode = .create
         selection = nil
-        pendingDimensionPoint = nil
-        heldDimensions = nil
-        liveDimensions = nil
+        clearReading()
     }
 
     override func rightMouseDragged(with event: NSEvent) {
@@ -495,7 +500,7 @@ final class MeasurementView: NSView {
                 if !pinned.isEmpty {
                     cancelMouseInteraction()
                     cancelDetection()
-                    pendingDimensionPoint = nil
+                    clearReading()
                     selection = pinned.removeLast(); detectionRegion = nil
                 }
             case "h":
@@ -646,8 +651,7 @@ final class MeasurementView: NSView {
         guides.removeAll()
         detectionRegion = nil
         selection = nil
-        pendingDimensionPoint = nil
-        heldDimensions = nil
+        clearReading()
         original = nil
         toleranceScroll = nil
         modifierFlags = []
@@ -656,7 +660,6 @@ final class MeasurementView: NSView {
         messageTimer = nil
         message = nil
         cancelMouseInteraction()
-        liveDimensions = nil
         initialPointer = mode == .findDimensions ? cursor : nil
     }
 
@@ -895,6 +898,7 @@ final class MeasurementView: NSView {
             // Keep an existing active selection by pinning it before restoring another one.
             let restored = pinned.remove(at: index)
             if let selection { pinned.append(selection) }
+            clearReading()
             selection = restored
             original = restored
         case .distances(let index, let count):

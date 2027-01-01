@@ -20,6 +20,45 @@ private func mouse(_ type: NSEvent.EventType, _ view: NSView, _ x: CGFloat, _ y:
 }
 
 extension OverlayStartupTests {
+    @Test func editingAPinReplacesAnyHeldOrPendingReading() throws {
+        let frame = try testSnapshot()
+        let pin = CGRect(x: 270, y: 280, width: 60, height: 70)
+        for useUndo in [false, true] {
+            for waitForFrame in [false, true] {
+                let view = MeasurementView(frame: CGRect(x: 0, y: 0, width: 500, height: 500), scale: 1,
+                    snapshot: waitForFrame ? nil : frame, mode: .findDimensions)
+                view.pinned = [pin]
+                view.mouseDown(with: try mouse(.leftMouseDown, view, 90, 90))
+                view.mouseUp(with: try mouse(.leftMouseUp, view, 90, 90))
+                #expect((view.heldDimensions == nil) == waitForFrame)
+                if useUndo {
+                    view.keyDown(with: try key(6, "z", .command))
+                } else {
+                    view.mouseDown(with: try mouse(.leftMouseDown, view, pin.midX, pin.midY))
+                    view.mouseUp(with: try mouse(.leftMouseUp, view, pin.midX, pin.midY))
+                }
+                if waitForFrame { view.updateSnapshot(frame) }
+                #expect(view.selection == pin)
+                #expect(view.labelControls().map(\.target) == [.selection])
+                view.keyDown(with: try key(4, "h"))
+                #expect(view.pinnedDistances.isEmpty)
+            }
+        }
+    }
+
+    @Test func draggingAGuideByItsCaptionStopsAtCanvasEdges() throws {
+        let view = MeasurementView(frame: CGRect(x: 0, y: 0, width: 500, height: 500), scale: 1,
+            snapshot: nil, mode: .findDimensions)
+        view.mouseMoved(with: try mouse(.mouseMoved, view, 150, 150))
+        view.keyDown(with: try key(9, "v", .shift))
+        let label = try #require(view.labelControls().first { $0.target == .guide(0) }).label
+        view.mouseDown(with: try mouse(.leftMouseDown, view, label.midX, label.midY))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, view, 0, label.midY))
+        view.mouseUp(with: try mouse(.leftMouseUp, view, 0, label.midY))
+        let guide = try #require(view.labelControls().first { $0.target == .guide(0) })
+        #expect(guide.text.hasPrefix("x 0"))
+    }
+
     @Test func commandsDuringFirstCaptureUseTheFinishedMeasurement() async throws {
         _ = NSApplication.shared
         let defaults = UserDefaults.standard
