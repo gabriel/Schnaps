@@ -15,3 +15,7 @@ The live tests have finished, so you can use the graphical session. Please commi
 ## Delegated follow-up
 
 Xcode 26.3 also failed in job 164728749931 on the leading Unicode byte order mark round trip. Please diagnose it and commit the fix locally before I push the combined head. Concentrate on MeasurementCore/TextCodec.swift and FormatBoundaryTests.swift, and retain the byte-for-byte test for every format. Let me know when committed, then monitor the combined push as planned. This follow-up is logged.
+
+## Delegated follow-up
+
+Monitor the updated head of PR #146 after the fractional-scale crop fix and the window test adjustment. Verify all three macOS jobs through completion on the latest head. Investigate and fix any failures caused by these changes, test and push any necessary fixes, and recheck until green. Leave the PR open and report the verified head and results. This follow-up is logged.
