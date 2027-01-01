@@ -587,6 +587,7 @@ final class DesignToolsController {
   private var windows: [DesignPanel] = []
   private var ticker: Timer?
   private var captureTask: Task<Void, Never>?
+  private var exportTask: Task<Void, Never>?
   private var snapshots: [UInt32: ScreenSnapshot] = [:]
   private var lastCapture = Date.distantPast
   private var screenPreview: Bool {
@@ -632,6 +633,8 @@ final class DesignToolsController {
     }
   }
   func stop() {
+    exportTask?.cancel()
+    exportTask = nil
     if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
     if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
     if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
@@ -832,7 +835,7 @@ final class DesignToolsController {
       if captureTask != nil || !snapshots.isEmpty { discardSamples() }
       return
     }
-    guard captureTask == nil, Date().timeIntervalSince(lastCapture) > 0.25 else { return }
+    guard captureTask == nil, exportTask == nil, Date().timeIntervalSince(lastCapture) > 0.25 else { return }
     lastCapture = Date()
     captureTask = Task { [weak self, sampleScreens] in
       defer { if !Task.isCancelled { self?.captureTask = nil } }
@@ -871,21 +874,31 @@ final class DesignToolsController {
     if result != state.markers { state.markers = result }
   }
   private func captureSelected(copy: Bool) {
-    guard let marker = state.selected else { return }
+    guard exportTask == nil, let marker = state.selected else { return }
     permission.refresh()
     guard permission.granted else {
       state.error = "Allow Screen Recording in Settings → Permissions to capture a marker."
       return
     }
     state.error = nil
-    let vision = state.vision
-    Task {
+    let vision = marker.tool == .screens ? state.vision : .normal
+    exportTask = Task {
+      defer { if !Task.isCancelled { exportTask = nil } }
       do {
+        // A regular screenshot already contains any effect drawn by the screen marker.
+        // Finish an in-flight sample before deciding whether the first frame needs a filter.
+        if vision != .normal { await captureTask?.value }
+        guard !Task.isCancelled else { return }
+        let previewVisible = vision != .normal && state.vision == vision && state.visible
+          && state.markers.contains(where: { $0.id == marker.id && $0.isVisible })
+          && snapshots[marker.display] != nil
+        if previewVisible { for window in windows { window.displayIfNeeded() } }
         let frames = try await captureScreens()
+        guard !Task.isCancelled else { return }
         guard var snapshot = frames[marker.display] else {
           throw ScreenshotExport.ExportError.noCapture
         }
-        if marker.tool == .screens, vision != .normal {
+        if vision != .normal && !previewVisible {
           let image = VisionRenderer.apply(snapshot.image, mode: vision)
           if let pixels = PixelBuffer(image: image) {
             snapshot = ScreenSnapshot(
@@ -893,7 +906,7 @@ final class DesignToolsController {
           }
         }
         try export(snapshot, marker.rect, copy)
-      } catch { state.error = error.localizedDescription }
+      } catch { if !Task.isCancelled { state.error = error.localizedDescription } }
     }
   }
 }

@@ -291,6 +291,49 @@ extension OverlayStartupTests {
         #expect(rightEdge(canvas.snapshot?()) > 240)
     }
 
+    @Test(.enabled(if: TestSession.screenCapture), .timeLimit(.minutes(1)))
+    func screenMarkerExportMatchesVisibleVisionPreview() async throws {
+        _ = NSApplication.shared
+        try #require(CGPreflightScreenCaptureAccess())
+        let screen = try #require(NSScreen.screens.first)
+        let display = DesignTools.displayID(screen)
+        let panel = NSPanel(contentRect: CGRect(x: screen.frame.minX + 40, y: screen.frame.maxY - 270,
+            width: 250, height: 230), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.backgroundColor = .red
+        panel.orderFrontRegardless()
+        defer { panel.close() }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tools = DesignTools(defaults: defaults)
+        func rgb(_ frame: ScreenSnapshot) -> [UInt8] {
+            let x = Int(100 * frame.scaleX), y = Int(140 * frame.scaleY)
+            let index = (y * frame.pixels.width + x) * 4
+            return Array(frame.pixels.bytes[index..<index+3])
+        }
+        var exported: [UInt8]?
+        let controller = DesignToolsController(state: tools, export: { snapshot, _, _ in exported = rgb(snapshot) })
+        defer { controller.stop() }
+        tools.add(.screens, screen: screen)
+        tools.update {
+            $0.x = 60; $0.y = 60; $0.width = 200; $0.height = 180
+            $0.safeAreas = false; $0.marks = false; $0.topInset = 0; $0.bottomInset = 0
+        }
+        tools.vision = .protanopia
+        let canvas = try #require(NSApp.windows.compactMap { $0.contentView as? DesignCanvas }
+            .first { $0.state === tools && $0.display == screen })
+        for _ in 0..<100 where canvas.snapshot?() == nil { try await Task.sleep(for: .milliseconds(30)) }
+        let original = rgb(try #require(canvas.snapshot?()))
+        canvas.window?.displayIfNeeded()
+        let frames = try await ScreenSnapshot.capture()
+        let visible = rgb(try #require(frames[display]))
+        try #require(visible != original)
+        tools.capture?(true)
+        for _ in 0..<100 where exported == nil { try await Task.sleep(for: .milliseconds(30)) }
+        #expect(exported == visible)
+    }
+
     @Test(.enabled(if: TestSession.screenCapture),
           .timeLimit(.minutes(1)))
     func windowServerCopyStressKeepsOldRulerPixelsOffTheDisplayAndOutOfTheExport() async throws {
