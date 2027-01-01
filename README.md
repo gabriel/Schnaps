@@ -50,7 +50,9 @@ Drag an exact rectangle. Move it by dragging inside, resize a corner, or use arr
 
 Color tolerance has six presets: Zero, Lowest, Low, Medium, High, and Highest. Choose one in the menu bar or Tolerance settings. Scroll during Find Dimensions to move between presets; disable this in Tolerance settings if preferred. Measurements respond immediately, while pins and manually drawn rectangles retain their geometry.
 
-Activation shows only the measurement canvas, without a toolbar, permanent hint banner, or screen dimming. Use keyboard shortcuts to change tools, units, tolerance, and other options.
+While you measure, the Schnaps menu bar icon shows the active tool. Brief messages such as **Pinned** and **Copied** appear beside the icon. Click it to see the current selection or held dimensions, tool settings, the latest result or error, and **Stop Measuring**. The menu stays available even when the screen is frozen.
+
+If the menu bar is hidden, feedback appears beside your measurement or pointer. To measure the menu bar itself, turn off **Settings → General → Show in menu bar** and start the tool with a shortcut.
 
 Detection uses color contrast, so solid UI surfaces work best. Gradients, shadows, text, and photos can yield partial or broad measurements. Manual selection is always available. CSS clipboard output uses logical screen coordinates.
 

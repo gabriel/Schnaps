@@ -8,7 +8,7 @@ enum OverlayLabelStyle {
     static let foreground = NSColor.white
     static let secondaryForeground = NSColor(srgbRed: 0.85, green: 0.85, blue: 0.85, alpha: 1)
 
-    private static let background = NSColor(srgbRed: 0.23, green: 0.23, blue: 0.23, alpha: 1)
+    static let background = NSColor(srgbRed: 0.23, green: 0.23, blue: 0.23, alpha: 1)
 
     static func drawBackground(in frame: CGRect) {
         let radius = min(frame.width, frame.height) / 2

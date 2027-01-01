@@ -90,6 +90,11 @@ extension OverlayStartupTests {
             guard success else { throw CaptureFailure() }
             return [id: snapshot]
         }, canCapture: { true }, exportScreenshot: { _, _, _, _ in exportCount += 1 })
+        var notices = [MeasurementNotice]()
+        controller.onNotice = { notice, _ in
+            notices.append(notice)
+            return true
+        }
         defer { controller.stop() }
         let region = CGRect(x: 30, y: 30, width: 80, height: 90)
 
@@ -124,6 +129,7 @@ extension OverlayStartupTests {
                 freshExport = initial + 3
             }
             try drawArea(region, in: next)
+            notices.removeAll()
             try sendKey("c", code: 8, to: next)
             #expect(await captured.next() == freshExport)
 
@@ -141,6 +147,7 @@ extension OverlayStartupTests {
                 #expect(await completed.next() == initial + 1)
             }
             #expect(exportCount == iteration + 1)
+            #expect(notices == [MeasurementNotice("Screenshot copied", kind: .success)])
             #expect(!controller.isActive)
             #expect(!next.isVisible && next.contentView == nil)
         }
@@ -393,14 +400,12 @@ extension OverlayStartupTests {
 }
 
 extension OverlayStartupTests {
-    @Test func deniedExportKeepsSelectionUntilRetryAndDismissesItsMessage() async throws {
+    @Test func deniedExportReportsToMenuBarAndKeepsSelectionUntilRetry() async throws {
         _ = NSApplication.shared
         let defaults = UserDefaults.standard
-        let keys = [PreferenceKey.freezeScreen, PreferenceKey.animations]
-        let previous = keys.map { ($0, defaults.object(forKey: $0)) }
-        defer { for (key, value) in previous { defaults.set(value, forKey: key) } }
+        let previous = defaults.object(forKey: PreferenceKey.freezeScreen)
+        defer { defaults.set(previous, forKey: PreferenceKey.freezeScreen) }
         defaults.set(false, forKey: PreferenceKey.freezeScreen)
-        defaults.set(true, forKey: PreferenceKey.animations)
         let access = MockScreenAccess()
         var writes = 0
         let display = DesignTools.displayID(try #require(NSScreen.main))
@@ -408,6 +413,12 @@ extension OverlayStartupTests {
         let controller = OverlayController(captureScreens: { [display: frame] }, canCapture: access.preflight,
             exportScreenshot: { _, _, _, _ in writes += 1 })
         defer { controller.stop() }
+        var notices = [MeasurementNotice]()
+        controller.onNotice = { notice, screen in
+            #expect(screen.map(DesignTools.displayID) == display)
+            notices.append(notice)
+            return true
+        }
         controller.toggle(mode: .area)
         let window = try #require(controller.windows.first { $0.displayID == display })
         let view = window.measurementView
@@ -424,16 +435,15 @@ extension OverlayStartupTests {
         try sendKey("p", code: 35, to: window)
         for _ in 0..<100 where access.checks < 2 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(writes == 0 && controller.isActive && view.selection == area)
-        #expect(try pixels() != blank)
-        for _ in 0..<50 {
-            try await Task.sleep(for: .milliseconds(100))
-            if try pixels() == blank { break }
-        }
+        #expect(notices == [MeasurementNotice("Screenshot failed",
+            detail: ScreenshotExport.ExportError.noCapture.localizedDescription, kind: .warning)])
         #expect(try pixels() == blank)
         access.allowed = true
         try sendKey("p", code: 35, to: window)
         for _ in 0..<100 where writes == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(writes == 1 && !controller.isActive)
+        #expect(notices.last == MeasurementNotice("Screenshot saved", kind: .success))
+        #expect(view.onNotice == nil)
     }
 }
 
@@ -495,5 +505,31 @@ extension OverlayStartupTests {
             #expect(image.colorAt(x: 5, y: 5)?.usingColorSpace(.sRGB)?.redComponent == 1)
             #expect(image.colorAt(x: 60, y: 55)?.usingColorSpace(.sRGB)?.redComponent == 0)
         }
+    }
+}
+
+extension OverlayStartupTests {
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func switchingWhileStartingReportsOnlyAConfirmedMissingCapture(hasFrame: Bool) async throws {
+        _ = NSApplication.shared
+        let fixture = try testSnapshot()
+        let captures = AsyncStream<Void>.makeStream()
+        var results = captures.stream.makeAsyncIterator()
+        let displays = NSScreen.screens.map(DesignTools.displayID)
+        let controller = OverlayController(captureScreens: {
+            defer { captures.continuation.yield(()) }
+            return hasFrame ? Dictionary(uniqueKeysWithValues: displays.map { ($0, fixture) }) : [:]
+        }, canCapture: { true })
+        defer { controller.stop() }
+        var notices = [MeasurementNotice]()
+        controller.onNotice = { notice, _ in notices.append(notice); return true }
+        controller.toggle(mode: .area)
+        let window = try #require(controller.windows.first)
+        try sendKey("s", code: 1, to: window)
+        #expect(notices.last?.title == L("Find Dimensions", compact: true))
+        _ = await results.next()
+        let warnings = notices.filter { $0.kind == .warning }
+        #expect(warnings.count == (hasFrame ? 0 : 1))
+        if !hasFrame { #expect(warnings.first?.title == L("Capture failed", compact: true)) }
     }
 }

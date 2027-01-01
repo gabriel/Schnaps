@@ -41,14 +41,19 @@ extension OverlayStartupTests {
         panel.contentView = view
         defer { panel.close() }
         var captures = 0
+        var notices = [MeasurementNotice]()
+        view.onNotice = { notices.append($0); return true }
         view.onCapture = { _, _, _ in captures += 1 }
         view.keyDown(with: try key(8, "c"))
         view.keyDown(with: try key(36))
         #expect(captures == 0 && board.string(forType: .string) == nil)
+        #expect(notices.last?.title == L("Select an area"))
+        #expect(notices.last?.kind == .selectionHint)
         view.mouseDown(with: try mouse(.leftMouseDown, view, 10, 20))
         view.mouseDragged(with: try mouse(.leftMouseDragged, view, 50, 50))
         view.mouseUp(with: try mouse(.leftMouseUp, view, 50, 50))
         view.keyDown(with: try key(32, "u"))
+        #expect(notices.last?.title == L("Display pixels", compact: true))
         view.keyDown(with: try key(124))
         view.keyDown(with: try key(125, "", [.shift]))
         view.keyDown(with: try key(124, "", [.option]))
@@ -63,6 +68,9 @@ extension OverlayStartupTests {
             d.set(format.rawValue, forKey: PreferenceKey.clipboardFormat)
             view.keyDown(with: try key(8, "c", .command))
             #expect(board.string(forType: .string) == expected[format])
+            #expect(notices.last?.title == L("Copied"))
+            let value = try #require(expected[format])
+            #expect(notices.last?.detail.hasSuffix(value) == true)
             view.keyDown(with: try key(36, "", .shift))
             #expect(board.string(forType: .string) == expected[.cssWidthFirst])
         }
@@ -84,8 +92,11 @@ extension OverlayStartupTests {
         view.mouseMoved(with: try mouse(.mouseMoved, view, 45, 45))
         view.mouseMoved(with: try mouse(.mouseMoved, view, 50, 50))
         view.keyDown(with: try key(4, "h"))
+        #expect(notices.last?.detail == L("Horizontal distance pinned"))
         view.keyDown(with: try key(9, "v"))
+        #expect(notices.last?.detail == L("Vertical distance pinned"))
         view.keyDown(with: try key(49, " "))
+        #expect(notices.last?.detail == L("Measurement pinned"))
         #expect(view.pinnedDistances.map(\.isHorizontal) == [true, false, true, false])
         view.keyDown(with: try key(4, "h", .shift))
         view.keyDown(with: try key(9, "v", .shift))
@@ -103,6 +114,43 @@ extension OverlayStartupTests {
         view.pinnedDistances = [distance]
         view.keyDown(with: try key(36))
         #expect(board.string(forType: .string) == "50 pt")
+        #expect(notices.last?.detail == L("Distance copied"))
+        view.keyDown(with: try key(40, "k", .command))
+        #expect(notices.last?.detail == L("Measurements cleared"))
+        #expect(!view.subviews.contains { $0 is CanvasNoticeView })
+    }
+
+    @Test func hiddenStatusKeepsFeedbackNearTheToolAndOutOfCaptures() throws {
+        _ = NSApplication.shared
+        let frame = CGRect(x: 0, y: 0, width: 960, height: 720)
+        let panel = NSPanel(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        let view = MeasurementView(frame: frame, scale: 1, snapshot: nil, mode: .area)
+        panel.contentView = view
+        view.menuBarInset = 30
+        view.onNotice = { _ in false }
+        view.mouseDown(with: try mouse(.leftMouseDown, view, 52, 90))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, view, 150, 164))
+        view.mouseUp(with: try mouse(.leftMouseUp, view, 150, 164))
+        let control = try #require(view.labelControls().first)
+        view.reportScreenshotError("Unavailable. Try saving a file instead.")
+        let label = try #require(view.subviews.compactMap { $0 as? CanvasNoticeView }.first)
+        #expect(label.frame.minY >= 30 && label.frame.maxY < 300)
+        #expect(!label.frame.intersects(control.group))
+        let selection = try #require(view.selection)
+        #expect(!label.frame.intersects(selection))
+        #expect(label.hitTest(CGPoint(x: label.frame.midX, y: label.frame.midY)) == nil)
+        view.isPresentationSuppressed = true
+        #expect(label.isHidden)
+        view.isPresentationSuppressed = false
+        #expect(!label.isHidden)
+        view.reportScreenshotError(String(repeating: "A long error. ", count: 60))
+        let replacement = try #require(view.subviews.compactMap { $0 as? CanvasNoticeView }.first)
+        #expect(label.superview == nil && replacement !== label)
+        #expect(frame.contains(replacement.frame) && replacement.frame.width <= 350)
+        view.retire()
+        #expect(replacement.superview == nil)
     }
 
     @Test func designKeyboardAndDragGeometry() throws {

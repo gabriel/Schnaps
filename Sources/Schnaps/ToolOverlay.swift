@@ -53,7 +53,7 @@ final class ToolOverlayController: NSObject, NSWindowDelegate, NSPopoverDelegate
         panel?.level = paletteLevel
     }
     private var paletteLevel: NSWindow.Level {
-        NSWindow.Level(rawValue: (measurementActive ? NSWindow.Level.screenSaver : .floating).rawValue + 1)
+        NSWindow.Level(rawValue: (measurementActive ? OverlayWindow.measurementLevel : .floating).rawValue + 1)
     }
     func inspect() {
         beforeInspecting?()
