@@ -20,6 +20,76 @@ private func mouse(_ type: NSEvent.EventType, _ view: NSView, _ x: CGFloat, _ y:
 }
 
 extension OverlayStartupTests {
+    @Test func commandsDuringFirstCaptureUseTheFinishedMeasurement() async throws {
+        _ = NSApplication.shared
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: PreferenceKey.snapDrawnAreas)
+        defer { defaults.set(previous, forKey: PreferenceKey.snapDrawnAreas) }
+        MeasurementPreferences.snapDrawnAreas = true
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let rect = CGRect(x: 0, y: 0, width: 200, height: 200)
+        let panel = NSPanel(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        let frame = try testSnapshot()
+        var captured: [CGRect] = []
+        func start() -> MeasurementView {
+            let view = MeasurementView(frame: rect, scale: 1, snapshot: nil, mode: .findDimensions, pasteboard: board)
+            panel.contentView = view
+            view.isPresentationSuppressed = true
+            view.onCapture = { region, _, _ in captured.append(region) }
+            return view
+        }
+        func draw(_ view: MeasurementView, flags: NSEvent.ModifierFlags = []) throws {
+            view.mouseDown(with: try mouse(.leftMouseDown, view, 20, 20, flags))
+            view.mouseDragged(with: try mouse(.leftMouseDragged, view, 180, 180, flags))
+            view.mouseUp(with: try mouse(.leftMouseUp, view, 180, 180, flags))
+        }
+        let area = start()
+        try draw(area)
+        area.keyDown(with: try key(36))
+        area.keyDown(with: try key(8, "c"))
+        area.keyDown(with: try key(49, " "))
+        #expect(captured.isEmpty && area.pinned.isEmpty && board.string(forType: .string) == nil)
+        area.updateSnapshot(frame)
+        area.isPresentationSuppressed = false
+        #expect(await area.areaDetection.completionForCurrent().value)
+        let snapped = CGRect(x: 50, y: 50, width: 100, height: 100)
+        #expect(area.pinned == [snapped])
+        #expect(captured == [snapped])
+        var presentation = MeasurementPreferences.presentation
+        presentation.unit = .points
+        #expect(board.string(forType: .string) == presentation.clipboard(snapped, scale: 1))
+
+        let click = start()
+        click.mouseDown(with: try mouse(.leftMouseDown, click, 90, 90))
+        click.mouseUp(with: try mouse(.leftMouseUp, click, 90, 90))
+        click.keyDown(with: try key(4, "h"))
+        click.keyDown(with: try key(35, "p"))
+        click.updateSnapshot(frame)
+        click.isPresentationSuppressed = false
+        #expect(click.pinnedDistances == [try #require(click.heldDimensions).horizontal])
+        #expect(captured == [snapped, snapped])
+
+        let cancelled = start()
+        try draw(cancelled)
+        cancelled.keyDown(with: try key(49, " "))
+        cancelled.keyDown(with: try key(51))
+        try draw(cancelled, flags: .option)
+        cancelled.updateSnapshot(frame)
+        cancelled.isPresentationSuppressed = false
+        let raw = CGRect(x: 20, y: 20, width: 160, height: 160)
+        #expect(cancelled.selection == raw && cancelled.pinned.isEmpty)
+
+        let unavailable = start()
+        try draw(unavailable)
+        unavailable.keyDown(with: try key(49, " "))
+        unavailable.updateSnapshot(nil)
+        unavailable.isPresentationSuppressed = false
+        #expect(unavailable.pinned == [raw])
+    }
+
     @Test func measurementKeyboardUsesLogicalCSSAndPhysicalPixelSteps() throws {
         _ = NSApplication.shared
         let board = NSPasteboard.withUniqueName()

@@ -69,7 +69,7 @@ final class MeasurementView: NSView {
     private var tracking: NSTrackingArea?
     private var message: String?
     private var messageTimer: Timer?
-    private var interactionGeneration = UUID()
+    private var deferredCommands: [NSEvent] = []
     private var useAlternativeColor = false
     private var messageAlpha: CGFloat = 1
     private var presentation: MeasurementPresentation {
@@ -147,14 +147,30 @@ final class MeasurementView: NSView {
         }
         if detectionRegion != nil { detectSelectedArea() }
         updateLiveDimensions(); needsDisplay=true
+        if !areaDetection.isPending { finishDeferredCommands() }
     }
     private func detectSelectedArea() {
         guard let snapshot, let region = detectionRegion else { return }
+        if areaDetection.isPending { deferredCommands.removeAll() }
         areaDetection.request(snapshot: snapshot, region: region, tolerance: tolerance) { [weak self] detected in
             guard let self else { return }
             self.selection = detected ?? region
             self.needsDisplay = true
+            self.finishDeferredCommands()
         }
+    }
+
+    private func cancelDetection() {
+        deferredCommands.removeAll()
+        areaDetection.cancel()
+    }
+
+    private func finishDeferredCommands() {
+        let commands = deferredCommands
+        deferredCommands.removeAll()
+        // A failed first capture leaves a usable drawn rectangle, but no reading for a click.
+        guard pendingDimensionPoint == nil else { return }
+        for event in commands { performCommand(with: event) }
     }
 
     func reportScreenshotError(_ text: String) { flash(text) }
@@ -234,7 +250,7 @@ final class MeasurementView: NSView {
     override func mouseDown(with event: NSEvent) {
         pressedMouseButton = event.buttonNumber
         initialPointer = nil
-        areaDetection.cancel()
+        cancelDetection()
         pointerIsInside = true
         window?.makeFirstResponder(self)
         modifierFlags = event.modifierFlags
@@ -376,7 +392,7 @@ final class MeasurementView: NSView {
     private func beginManualDrag() {
         controlDrag = nil
         consumedClick = false
-        areaDetection.cancel()
+        cancelDetection()
         pointerIsInside = true
         cursor = anchor
         manualDrag = true
@@ -419,24 +435,28 @@ final class MeasurementView: NSView {
     override func keyDown(with event: NSEvent) {
         let character = event.charactersIgnoringModifiers?.lowercased()
         let usesMeasuredArea = [UInt16(36), 76, 49].contains(event.keyCode) || ["c", "p"].contains(character ?? "")
-        if areaDetection.isPending && usesMeasuredArea {
-            let completion = areaDetection.completionForCurrent()
-            let generation = interactionGeneration
-            Task { [weak self] in
-                guard await completion.value, let self, self.interactionGeneration == generation else { return }
-                self.keyDown(with: event)
-            }
+        let pinsDistance = !event.modifierFlags.contains(.shift) && (character == "h" || character == "v")
+        let awaitingFrame = snapshot == nil && isPresentationSuppressed
+        // A completed gesture can precede both the first frame and its object scan.
+        let measuringArea = areaDetection.isPending || (awaitingFrame && detectionRegion != nil)
+        let measuringClick = awaitingFrame && pendingDimensionPoint != nil
+        if (usesMeasuredArea && (measuringArea || measuringClick)) || (pinsDistance && measuringClick) {
+            if !event.isARepeat { deferredCommands.append(event) }
             return
         }
+        performCommand(with: event)
+    }
+
+    private func performCommand(with event: NSEvent) {
         let shift = event.modifierFlags.contains(.shift)
         let command = event.modifierFlags.contains(.command)
         switch event.keyCode {
-        case 53: areaDetection.cancel(); onClose?()
+        case 53: cancelDetection(); onClose?()
         case 36, 76: copyDimensions(css: shift)
         case 49: pin()
         case 51, 117:
             cancelMouseInteraction()
-            areaDetection.cancel()
+            cancelDetection()
             if selection != nil { selection = nil; detectionRegion = nil }
             else if heldDimensions != nil { heldDimensions = nil }
             else if pendingDimensionPoint != nil { pendingDimensionPoint = nil }
@@ -444,7 +464,7 @@ final class MeasurementView: NSView {
             else if !pinned.isEmpty { pinned.removeLast() }
             updateLiveDimensions()
         case 123, 124, 125, 126:
-            areaDetection.cancel()
+            cancelDetection()
             guard let rect = selection else { return }
             detectionRegion = nil
             let step: CGFloat = (shift ? 10 : 1) / (presentation.unit == .pixels ? scale : 1)
@@ -474,7 +494,7 @@ final class MeasurementView: NSView {
             case "z" where command:
                 if !pinned.isEmpty {
                     cancelMouseInteraction()
-                    areaDetection.cancel()
+                    cancelDetection()
                     pendingDimensionPoint = nil
                     selection = pinned.removeLast(); detectionRegion = nil
                 }
@@ -622,8 +642,7 @@ final class MeasurementView: NSView {
     }
 
     private func resetTransientMeasurements() {
-        interactionGeneration = UUID()
-        areaDetection.cancel()
+        cancelDetection()
         guides.removeAll()
         detectionRegion = nil
         selection = nil
