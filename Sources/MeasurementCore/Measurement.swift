@@ -98,14 +98,9 @@ public struct PixelBuffer: Sendable {
         guard !clipped.isNull, clipped.width >= 2, clipped.height >= 2 else { return nil }
         let x0 = Int(floor(clipped.minX)), y0 = Int(floor(clipped.minY))
         let x1 = Int(ceil(clipped.maxX)) - 1, y1 = Int(ceil(clipped.maxY)) - 1
-        var counts: [Int: (count: Int, offset: Int)] = [:]
-        var samples = 0
+        var samples: [Int] = []
         func sample(_ x: Int, _ y: Int) {
-            let offset = (y * width + x) * 4
-            let key = (Int(bytes[offset]) / 8 << 10) | (Int(bytes[offset + 1]) / 8 << 5) | (Int(bytes[offset + 2]) / 8)
-            let existing = counts[key]
-            counts[key] = ((existing?.count ?? 0) + 1, existing?.offset ?? offset)
-            samples += 1
+            samples.append((y * width + x) * 4)
         }
         // Bounded perimeter sampling; scan the selected interior at full resolution.
         let strideX = max(1, (x1 - x0) / 512), strideY = max(1, (y1 - y0) / 512)
@@ -113,13 +108,25 @@ public struct PixelBuffer: Sendable {
         if y1 - y0 > 1 {
             for y in stride(from: y0 + 1, to: y1, by: strideY) { sample(x0, y); sample(x1, y) }
         }
-        guard let background = counts.values.max(by: { $0.count < $1.count }),
-              background.count * 2 > samples else { return nil }
+        // A corner can be foreground. Use the perimeter median, then require a majority
+        // of actual pixels to match it at the same tolerance used for the interior.
+        func median(_ channel: Int) -> Int {
+            let values = samples.map { bytes[$0 + channel] }.sorted()
+            return Int(values[values.count / 2])
+        }
+        let red = median(0), green = median(1), blue = median(2)
         let threshold = max(0, min(255, tolerance))
+        func foreground(_ offset: Int) -> Bool {
+            abs(Int(bytes[offset]) - red) > threshold
+                || abs(Int(bytes[offset + 1]) - green) > threshold
+                || abs(Int(bytes[offset + 2]) - blue) > threshold
+        }
+        let matches = samples.reduce(0) { $0 + (foreground($1) ? 0 : 1) }
+        guard matches * 2 > samples.count else { return nil }
         var left = x1 + 1, right = x0 - 1, top = y1 + 1, bottom = y0 - 1
         for y in y0...y1 {
             guard !isCancelled() else { return nil }
-            for x in x0...x1 where colorDifference((y * width + x) * 4, background.offset) > threshold {
+            for x in x0...x1 where foreground((y * width + x) * 4) {
                 left = min(left, x); right = max(right, x)
                 top = min(top, y); bottom = max(bottom, y)
             }

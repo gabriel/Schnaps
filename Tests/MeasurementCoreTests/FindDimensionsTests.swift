@@ -70,6 +70,25 @@ private func fixture(width: Int = 80, height: Int = 60, boxes: [(CGRect, UInt8)]
     #expect(pixels.objectBounds(in: selection, tolerance: low) == nil)
 }
 
+@Test func areaBackgroundUsesTheSelectedToleranceAcrossTheWholePerimeter() throws {
+    let area = CGRect(x: 0, y: 0, width: 80, height: 60)
+    // The foreground touches the first sampled corner but most of the border is white.
+    let corner = CGRect(x: 0, y: 0, width: 20, height: 12)
+    let faint = try fixture(boxes: [(corner, 250)])
+    #expect(faint.objectBounds(in: area, tolerance: 0) == corner)
+    #expect(faint.objectBounds(in: area, tolerance: 2) == corner)
+    #expect(faint.objectBounds(in: area, tolerance: 5) == nil)
+
+    // An even split has no majority at zero tolerance. At one the two tones form one background.
+    let left = CGRect(x: 0, y: 0, width: 40, height: 60)
+    let object = CGRect(x: 22, y: 12, width: 35, height: 30)
+    let split = try fixture(boxes: [(area, 248), (left, 247), (object, 40)])
+    #expect(split.objectBounds(in: area, tolerance: 0) == nil)
+    #expect(split.objectBounds(in: area, tolerance: 1) == object)
+    let distinct = try fixture(boxes: [(left, 30), (object, 0)])
+    #expect(distinct.objectBounds(in: area, tolerance: 36) == nil)
+}
+
 @Test func mediumToleranceDetectsSubtleEdges() throws {
     let box = CGRect(x: 20, y: 15, width: 20, height: 25)
     let pixels = try fixture(boxes: [(box, 240)])
