@@ -26,10 +26,16 @@ enum TextCommandLine {
     let values = arguments.dropFirst(2)
     let decode = values.first == "--decode"
     let payload = values.dropFirst(decode ? 1 : 0)
-    let text = payload.isEmpty
-      ? String(decoding: input.readDataToEndOfFile(), as: UTF8.self)
-      : payload.joined(separator: " ")
     do {
+      let text: String
+      if payload.isEmpty {
+        guard let decoded = String(data: input.readDataToEndOfFile(), encoding: .utf8) else {
+          throw TextCodecError.invalid("Standard input is not valid UTF-8.")
+        }
+        text = decoded
+      } else {
+        text = payload.joined(separator: " ")
+      }
       let result = try decode ? TextCodec.decode(text, from: format) : TextCodec.encode(text, as: format)
       output.write(Data((result + "\n").utf8))
       return 0

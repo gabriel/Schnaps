@@ -168,10 +168,9 @@ public enum TextCodec {
           continue
         }
         let count = escape == "u" ? 4 : escape == "U" ? 8 : 0
-        guard count > 0, index + count <= input.count,
-          let code = UInt32(
-            String(String.UnicodeScalarView(input[index..<index + count])), radix: 16),
-          let value = Unicode.Scalar(code)
+        let digits = input[index...].prefix(count)
+        guard count > 0, digits.count == count,
+          let value = hexScalar(String(String.UnicodeScalarView(digits)))
         else { throw TextCodecError.invalid("Invalid C escape or Unicode scalar.") }
         append(value)
         index += count
@@ -183,8 +182,8 @@ public enum TextCodec {
     case .named:
       var output = String.UnicodeScalarView()
       for line in text.split(whereSeparator: \.isNewline) {
-        guard let token = line.split(separator: " ").first, token.hasPrefix("U+"),
-          let code = UInt32(token.dropFirst(2), radix: 16), let scalar = Unicode.Scalar(code)
+        guard let token = line.split(whereSeparator: \.isWhitespace).first, token.hasPrefix("U+"),
+          let scalar = hexScalar(token.dropFirst(2))
         else {
           throw TextCodecError.invalid(
             "Each line must begin with a Unicode code point, for example U+0041.")
@@ -194,6 +193,12 @@ public enum TextCodec {
       return String(output)
     }
   }
+  private static func hexScalar(_ digits: some StringProtocol) -> Unicode.Scalar? {
+    // Integer parsers accept signs, which are not valid in Unicode escapes.
+    guard digits.allSatisfy(\.isHexDigit), let code = UInt32(digits, radix: 16) else { return nil }
+    return Unicode.Scalar(code)
+  }
+
   public static func repairMojibake(_ text: String) -> String? {
     guard let bytes = text.data(using: .windowsCP1252),
       let decoded = String(data: bytes, encoding: .utf8), decoded != text

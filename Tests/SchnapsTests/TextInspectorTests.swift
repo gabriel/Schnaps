@@ -93,9 +93,9 @@ extension TextInspectorSession {
 
 
 @Test func conversionCommandSeparatesOutputUsageAndInvalidInput() throws {
-  func convert(_ args: [String], stdin: String = "") throws -> (Int32?, String, String) {
+  func convert(_ args: [String], stdin: Data = Data()) throws -> (Int32?, String, String) {
     let input = Pipe(), output = Pipe(), errors = Pipe()
-    try input.fileHandleForWriting.write(contentsOf: Data(stdin.utf8))
+    try input.fileHandleForWriting.write(contentsOf: stdin)
     try input.fileHandleForWriting.close()
     let code = TextCommandLine.run(arguments: args, input: input.fileHandleForReading,
        output: output.fileHandleForWriting, errorOutput: errors.fileHandleForWriting)
@@ -110,10 +110,14 @@ extension TextInspectorSession {
   #expect(usage.0 == 2 && usage.1.isEmpty && usage.2.contains("Usage:"))
   let invalid = try convert(["--convert", "bytes", "--decode", "GG"])
   #expect(invalid.0 == 1 && invalid.1.isEmpty && !invalid.2.isEmpty)
+  let truncated = try convert(["--convert", "bytes"], stdin: Data([0x41, 0xC3]))
+  #expect(truncated.0 == 1 && truncated.1.isEmpty && truncated.2.contains("UTF-8"))
+  let replacement = try convert(["--convert", "plain"], stdin: Data("�".utf8))
+  #expect(replacement.0 == 0 && replacement.1 == "�\n" && replacement.2.isEmpty)
   for format in ["plain", "html", "url", "c", "names", "bytes", "nsdata"] {
     let encoded = try convert(["--convert", format, "A", "é<>"])
     #expect(encoded.0 == 0 && encoded.2.isEmpty)
-    let decoded = try convert(["--convert", format, "--decode"], stdin: String(encoded.1.dropLast()))
+    let decoded = try convert(["--convert", format, "--decode"], stdin: Data(encoded.1.dropLast().utf8))
     #expect(decoded.0 == 0 && decoded.1 == "A é<>\n" && decoded.2.isEmpty)
   }
 }

@@ -21,6 +21,12 @@ import Testing
         #expect(throws: TextCodecError.self) { try ColorPalette.readACO(data) }
     }
     #expect(throws: TextCodecError.self) { try TextCodec.decode("\\400", from: .cString) }
+    for malformed in [#"\u+041"#, #"\U-0000000"#] {
+        #expect(throws: TextCodecError.self) { try TextCodec.decode(malformed, from: .cString) }
+    }
+    for malformed in ["U++0041", "U+-0000"] {
+        #expect(throws: TextCodecError.self) { try TextCodec.decode(malformed, from: .named) }
+    }
     #expect(throws: ReleaseFeed.Failure.self) { try ReleaseFeed.entries(Data("<rss/>".utf8)) }
     #expect(throws: ReleasePlanning.Failure.self) {
         try ReleasePlanning.nextBeta(configured: "1.0.0", known: ["1.0.0-beta." + String(Int.max)])
