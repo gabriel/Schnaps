@@ -11,7 +11,7 @@ extension OverlayStartupTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let permission = ScreenRecordingPermission(defaults: defaults, preflight: { true })
         let tools = DesignTools(defaults: defaults, windowSystem: WindowSystem(permission: permission))
-        let controller = DesignToolsController(state: tools, captureScreens: { [:] })
+        let controller = DesignToolsController(state: tools, sampleScreens: { [:] })
         defer { controller.stop() }
         controller.activate(.loupe)
         controller.activate(.crosshair)
@@ -130,7 +130,7 @@ extension OverlayStartupTests {
                 allowed = true
             })
         let tools = DesignTools(defaults: defaults, windowSystem: WindowSystem(permission: permission))
-        let controller = DesignToolsController(state: tools, captureScreens: { [:] },
+        let controller = DesignToolsController(state: tools, sampleScreens: { [:] },
             presentAlert: { _ in .alertFirstButtonReturn })
         defer { controller.stop() }
         controller.activate(.loupe)
@@ -212,9 +212,8 @@ extension OverlayStartupTests {
             [55: .init(pid: 23, bounds: rect.offsetBy(dx: bounds.minX, dy: bounds.minY))]
         })
         let tools = DesignTools(defaults: defaults, windowSystem: system)
-        let controller = DesignToolsController(state: tools, captureScreens: {
-            return source.ready ? [display: fixture] : [:]
-        },
+        let capture: ScreenSnapshot.Capture = { source.ready ? [display: fixture] : [:] }
+        let controller = DesignToolsController(state: tools, captureScreens: capture, sampleScreens: capture,
             export: { snapshot, region, copy in
                 #expect(region == rect)
                 let filtered = snapshot.pixels.bytes != fixture.pixels.bytes

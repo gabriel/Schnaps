@@ -612,14 +612,15 @@ final class DesignToolsController {
   private var localMouseMonitor: Any?
   private var globalMouseMonitor: Any?
   init(state: DesignTools = .shared,
-       captureScreens: ScreenSnapshot.Capture? = nil,
+       captureScreens: @escaping ScreenSnapshot.Capture = ScreenSnapshot.capture,
+       sampleScreens: @escaping ScreenSnapshot.Capture = ScreenSnapshot.sample,
        export: @escaping (ScreenSnapshot, CGRect, Bool) throws -> Void = { snapshot, region, copy in
          _ = try ScreenshotExport.export(snapshot: snapshot, region: region, copy: copy, togglePadding: false)
        },
        presentAlert: @escaping (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }) {
     self.state = state
-    self.captureScreens = captureScreens ?? ScreenSnapshot.capture
-    self.sampleScreens = captureScreens ?? ScreenSnapshot.sample
+    self.captureScreens = captureScreens
+    self.sampleScreens = sampleScreens
     self.export = export
     self.presentAlert = presentAlert
     let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp]

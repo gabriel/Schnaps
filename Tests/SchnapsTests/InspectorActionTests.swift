@@ -226,7 +226,7 @@ extension OverlayStartupTests {
         let display = DesignTools.displayID(try #require(NSScreen.main))
         let frame = try testSnapshot()
         var captures = 0
-        let controller = DesignToolsController(state: tools, captureScreens: {
+        let controller = DesignToolsController(state: tools, sampleScreens: {
             captures += 1
             return [display: frame]
         })
