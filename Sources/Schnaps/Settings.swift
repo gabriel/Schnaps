@@ -297,8 +297,7 @@ struct SettingsView: View {
                 LabeledContent(L("Padding")) {
                     HStack(spacing: 12) {
                         SliderValueInput(title: L("Padding"),
-                            value: Binding(get: { Double(screenshotPadding > 100 ? manualScreenshotPadding : screenshotPadding) },
-                                           set: { screenshotPadding = Int($0) }),
+                            value: Self.paddingAmount(value: $screenshotPadding, manual: $manualScreenshotPadding),
                             range: 0...100, step: 1, unit: "pt")
                             .disabled(screenshotPadding > 100)
                         Toggle(L("Auto"), isOn: Self.automaticPadding(
@@ -361,6 +360,15 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    static func paddingAmount(value: Binding<Int>, manual: Binding<Int>) -> Binding<Double> {
+        Binding(get: { Double(value.wrappedValue > 100 ? manual.wrappedValue : value.wrappedValue) },
+                set: { amount in
+                    // The field can commit again when clicking Auto takes focus away.
+                    guard value.wrappedValue <= 100 else { return }
+                    value.wrappedValue = Int(amount)
+                })
     }
 
     static func automaticPadding(value: Binding<Int>, manual: Binding<Int>) -> Binding<Bool> {
