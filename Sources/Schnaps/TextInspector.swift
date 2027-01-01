@@ -166,7 +166,7 @@ final class TextInspectorSession: ObservableObject {
     guard let url = dialogs.choose(panel) else { return }
     do {
       let data = try FileDialogs.readSmallFile(url)
-      guard let text = String(data: data, encoding: .utf8) else {
+      guard let text = String(validating: data, as: UTF8.self) else {
         throw TextCodecError.invalid("Choose a UTF-8 text file up to 1 MB.")
       }
       input = text

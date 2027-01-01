@@ -2,6 +2,14 @@ import Foundation
 import MeasurementCore
 import Testing
 
+@Test func textRoundTripsPreserveLeadingUnicodeByteOrderMark() throws {
+    let input = "\u{FEFF}A\u{0}😀"
+    for format in TextEncodingFormat.allCases {
+        let output = try TextCodec.decode(TextCodec.encode(input, as: format), from: format)
+        #expect(output.utf8.elementsEqual(input.utf8), "Changed bytes for \(format.rawValue)")
+    }
+}
+
 @Test func hueAndPlatformFormats() throws {
     for (hex, value) in [("000000", "0°, 0%, 0%"), ("FF00FF", "300°, 100%, 100%"),
                          ("00FF00", "120°, 100%, 100%"), ("0000FF", "240°, 100%, 100%")] {

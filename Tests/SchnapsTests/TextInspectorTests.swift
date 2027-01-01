@@ -114,6 +114,8 @@ extension TextInspectorSession {
   #expect(truncated.0 == 1 && truncated.1.isEmpty && truncated.2.contains("UTF-8"))
   let replacement = try convert(["--convert", "plain"], stdin: Data("�".utf8))
   #expect(replacement.0 == 0 && replacement.1 == "�\n" && replacement.2.isEmpty)
+  let bom = try convert(["--convert", "bytes"], stdin: Data("\u{FEFF}A".utf8))
+  #expect(bom.1 == "EF BB BF 41\n")
   for format in ["plain", "html", "url", "c", "names", "bytes", "nsdata"] {
     let encoded = try convert(["--convert", format, "A", "é<>"])
     #expect(encoded.0 == 0 && encoded.2.isEmpty)
@@ -140,6 +142,9 @@ extension TextInspectorSession {
     session.openTextFile()
     #expect(session.fileError != nil && session.input == "Keep")
   }
+  try Data("\u{FEFF}Hi".utf8).write(to: file)
+  session.openTextFile()
+  #expect(session.input == "\u{FEFF}Hi")
   try Data("Hi &".utf8).write(to: file)
   session.repair()
   #expect(session.error != nil)

@@ -86,7 +86,7 @@ public enum TextCodec {
         data.append(byte)
         index = next
       }
-      guard let decoded = String(data: data, encoding: .utf8) else {
+      guard let decoded = String(validating: data, as: UTF8.self) else {
         throw TextCodecError.invalid("These bytes are not valid UTF-8.")
       }
       return decoded
@@ -175,7 +175,7 @@ public enum TextCodec {
         append(value)
         index += count
       }
-      guard let result = String(data: output, encoding: .utf8) else {
+      guard let result = String(validating: output, as: UTF8.self) else {
         throw TextCodecError.invalid("Escaped bytes are not valid UTF-8.")
       }
       return result
@@ -201,7 +201,7 @@ public enum TextCodec {
 
   public static func repairMojibake(_ text: String) -> String? {
     guard let bytes = text.data(using: .windowsCP1252),
-      let decoded = String(data: bytes, encoding: .utf8), decoded != text
+      let decoded = String(validating: bytes, as: UTF8.self), decoded != text
     else { return nil }
     return decoded
   }

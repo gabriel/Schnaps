@@ -29,7 +29,7 @@ enum TextCommandLine {
     do {
       let text: String
       if payload.isEmpty {
-        guard let decoded = String(data: input.readDataToEndOfFile(), encoding: .utf8) else {
+        guard let decoded = String(validating: input.readDataToEndOfFile(), as: UTF8.self) else {
           throw TextCodecError.invalid("Standard input is not valid UTF-8.")
         }
         text = decoded
