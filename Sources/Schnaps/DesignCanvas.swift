@@ -18,7 +18,7 @@ final class DesignCanvas: NSView {
   private var draggingEnd = false, resizing = false
   private var hoveredID: UUID?
   private let visionCache = VisionPreviewCache()
-  private var imageCache: [String: NSImage] = [:]
+  private(set) var imageCache: [String: NSImage] = [:]
   private var controlMarkers: [DesignMarker] = []
   private var controlBounds = CGRect.null
   private var controlUnit: String?
@@ -291,6 +291,13 @@ final class DesignCanvas: NSView {
   }
   func clearVisionCache() { visionCache.removeAll() }
 
+  func discardUnusedMockups() {
+    guard !imageCache.isEmpty else { return }
+    // Duplicates can share the same file. Drop it only after the last visible copy goes away.
+    let names = Set(displayedMarkers.compactMap(\.imageName))
+    for name in imageCache.keys where !names.contains(name) { imageCache.removeValue(forKey: name) }
+  }
+
   override func draw(_ dirtyRect: NSRect) {
     NSColor.clear.setFill()
     dirtyRect.fill(using: .copy)
@@ -300,9 +307,10 @@ final class DesignCanvas: NSView {
     if !state.loupe && (!state.visible || (state.vision == .normal && !state.retinaPreview)) {
       clearVisionCache()
     }
-    for marker in displayedMarkers { draw(marker, frame: frame) }
+    let markers = displayedMarkers
+    for marker in markers { draw(marker, frame: frame) }
     // Draw controls above every tool, matching their priority during hit testing.
-    for marker in displayedMarkers {
+    for marker in markers {
       for (text, rect) in secondaryCaptions(for: marker) { drawCaption(text, in: rect) }
       drawMarkerCaption(marker)
     }

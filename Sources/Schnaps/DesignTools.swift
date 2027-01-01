@@ -770,6 +770,8 @@ final class DesignToolsController {
   private func synchronize() {
     let beganEditing = state.editing && !wasEditing
     wasEditing = state.editing
+    // A hidden panel won't draw again until shown, so release obsolete images here.
+    for window in windows { (window.contentView as? DesignCanvas)?.discardUnusedMockups() }
     guard state.isActive else {
       for window in windows {
         window.orderOut(nil)
