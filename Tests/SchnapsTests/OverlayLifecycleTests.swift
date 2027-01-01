@@ -256,6 +256,10 @@ extension OverlayStartupTests {
         panel.isReleasedWhenClosed = false
         panel.hasShadow = false
         panel.animationBehavior = .none
+        // Switching away from a nonactivating design tool can reactivate another
+        // app. Keep the fixture above regular windows but below the panels under test.
+        panel.hidesOnDeactivate = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
         panel.backgroundColor = .green
         panel.orderFrontRegardless()
         defer { panel.close() }
@@ -344,8 +348,9 @@ extension OverlayStartupTests {
         let center = CGPoint(x: inspector.frame.midX, y: inspector.frame.midY)
         try #require(screen.frame.containsDesktopPoint(center))
         panel.setFrame(inspector.frame, display: true)
+        panel.orderFrontRegardless()
         let markerCapture = try await ScreenSnapshot.capture()
-        #expect(inspector.isVisible && toolbar.isVisible)
+        #expect(panel.isVisible && inspector.isVisible && toolbar.isVisible)
         let frame = try #require(markerCapture[display])
         #expect(greenChannel(frame, at: screen.frame.displayPoint(from: center)) == reference)
     }
@@ -360,6 +365,8 @@ extension OverlayStartupTests {
             width: 250, height: 230), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
+        panel.hidesOnDeactivate = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
         panel.backgroundColor = .red
         panel.orderFrontRegardless()
         defer { panel.close() }
