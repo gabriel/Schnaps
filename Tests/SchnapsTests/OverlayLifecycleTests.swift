@@ -4,6 +4,29 @@ import Testing
 @testable import Schnaps
 
 extension OverlayStartupTests {
+    @Test func pinsRestoreOnlyTheirVisibleExtentAfterDisplaySizeChanges() throws {
+        _ = NSApplication.shared
+        let controller = OverlayController(captureScreens: { [:] }, canCapture: { false })
+        defer { controller.stop() }
+        controller.toggle(mode: .findDimensions)
+        let view = try #require(controller.windows.first?.measurementView)
+        let width = view.bounds.width, height = view.bounds.height
+        view.pinned = [CGRect(x: width - 20, y: height - 50, width: 80, height: 90)]
+        view.pinnedDistances = [
+            DimensionSpan(start: CGPoint(x: 10, y: 40), end: CGPoint(x: width + 50, y: 40)),
+            DimensionSpan(start: CGPoint(x: 70, y: 8), end: CGPoint(x: 70, y: height + 40)),
+            DimensionSpan(start: CGPoint(x: width + 10, y: 10), end: CGPoint(x: width + 20, y: 10)),
+            DimensionSpan(start: CGPoint(x: width + 15, y: 30), end: CGPoint(x: width + 15, y: 90)),
+        ]
+        controller.toggle(mode: .area)
+        controller.toggle(mode: .findDimensions)
+        #expect(view.pinned == [CGRect(x: width - 20, y: height - 50, width: 20, height: 50)])
+        #expect(view.pinnedDistances == [
+            DimensionSpan(start: CGPoint(x: 10, y: 40), end: CGPoint(x: width, y: 40)),
+            DimensionSpan(start: CGPoint(x: 70, y: 8), end: CGPoint(x: 70, y: height)),
+        ])
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: [true, false])
     func repeatedFindDimensionsToAreaCopyKeepsRulersWithTheirTool(freeze: Bool) async throws {
         _ = NSApplication.shared

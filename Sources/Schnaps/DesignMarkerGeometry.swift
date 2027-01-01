@@ -11,6 +11,11 @@ extension CGRect {
   func displayPoint(from point: CGPoint) -> CGPoint {
     CGPoint(x: point.x - minX, y: maxY - point.y)
   }
+
+  // Canvases include their top row and exclude the bottom edge. Test in their flipped coordinates.
+  func containsDesktopPoint(_ point: CGPoint) -> Bool {
+    CGRect(origin: .zero, size: size).contains(displayPoint(from: point))
+  }
 }
 
 extension DesignMarker {
@@ -45,9 +50,9 @@ extension DesignMarker {
     switch tool {
     case .ruler:
       let origin = source.desktopPoint(from: rect.origin)
-      destinationID = displays.first { $0.bounds.contains(origin) }?.id
+      destinationID = displays.first { $0.bounds.containsDesktopPoint(origin) }?.id
     case .guides:
-      destinationID = displays.first { $0.bounds.contains(pointer) }?.id
+      destinationID = displays.first { $0.bounds.containsDesktopPoint(pointer) }?.id
     default:
       let topLeft = source.desktopPoint(from: rect.origin)
       let desktopRect = CGRect(x: topLeft.x, y: topLeft.y - height, width: width, height: height)

@@ -219,7 +219,7 @@ final class MeasurementView: NSView {
 
     func initializePointer(at screenPoint: CGPoint) {
         guard let window, pressedMouseButton == nil else { return }
-        pointerIsInside = window.frame.contains(screenPoint)
+        pointerIsInside = window.frame.containsDesktopPoint(screenPoint)
         cursor = convert(window.convertPoint(fromScreen: screenPoint), from: nil)
         // Every panel can receive tracking events as the overlay takes focus.
         if mode == .findDimensions {

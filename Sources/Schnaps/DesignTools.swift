@@ -238,6 +238,15 @@ final class DesignTools: ObservableObject {
   func rehomeMissingDisplays() {
     let result = rehomed(markers)
     if result != markers { markers = result }
+    func onScreen(_ point: CGPoint) -> Bool {
+      NSScreen.screens.contains { $0.frame.containsDesktopPoint(point) }
+    }
+    if let frozenLoupe, !onScreen(frozenLoupe) {
+      self.frozenLoupe = nil
+      colorSample = nil
+    }
+    if let frozenCrosshair, !onScreen(frozenCrosshair) { self.frozenCrosshair = nil }
+    if let relativeOrigin, !onScreen(relativeOrigin) { self.relativeOrigin = nil }
   }
   private func rehomed(_ items: [DesignMarker]) -> [DesignMarker] {
     guard let main = NSScreen.main else { return items }
@@ -334,7 +343,7 @@ final class DesignTools: ObservableObject {
   }
   func add(_ kind: DesignTool, screen: NSScreen? = nil, screenTemplate: ScreenTemplate = .standardPhone) {
     let screen =
-      screen ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+      screen ?? NSScreen.screens.first(where: { $0.frame.containsDesktopPoint(NSEvent.mouseLocation) })
       ?? NSScreen.main
     guard let screen else { return }
     let display = Self.displayID(screen)
@@ -673,7 +682,7 @@ final class DesignToolsController {
     }
     synchronize()
     if (tool == .loupe && state.loupe) || (tool == .crosshair && state.crosshair),
-      let window = windows.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) {
+      let window = windows.first(where: { $0.frame.containsDesktopPoint(NSEvent.mouseLocation) }) {
       previousApp = NSWorkspace.shared.frontmostApplication
       window.makeKey()
       window.makeFirstResponder(window.contentView)
@@ -735,6 +744,7 @@ final class DesignToolsController {
     }
   }
   private func rebuild() {
+    let hadFocus = windows.contains(where: { $0.isKeyWindow })
     state.endDragging()
     discardSamples()
     for window in windows {
@@ -744,6 +754,12 @@ final class DesignToolsController {
     windows = []
     state.rehomeMissingDisplays()
     synchronize()
+    if hadFocus && (state.editing || state.loupe || state.crosshair) {
+      let point = state.frozenLoupe ?? state.frozenCrosshair ?? NSEvent.mouseLocation
+      let target = windows.first { $0.frame.containsDesktopPoint(point) } ?? windows.first
+      target?.makeKey()
+      target?.makeFirstResponder(target?.contentView)
+    }
   }
   private func discardSamples() {
     captureTask?.cancel()
@@ -800,7 +816,7 @@ final class DesignToolsController {
     }
     updateMouseInput()
     if beganEditing,
-      let window = windows.first(where: { $0.frame.contains(NSEvent.mouseLocation) }),
+      let window = windows.first(where: { $0.frame.containsDesktopPoint(NSEvent.mouseLocation) }),
       !window.isKeyWindow
     {
       previousApp = NSWorkspace.shared.frontmostApplication
@@ -818,7 +834,7 @@ final class DesignToolsController {
   }
   private func tick() {
     if state.loupe && !state.editing && windows.contains(where: { $0.isKeyWindow }),
-      let target = windows.first(where: { $0.frame.contains(state.frozenLoupe ?? NSEvent.mouseLocation) }),
+      let target = windows.first(where: { $0.frame.containsDesktopPoint(state.frozenLoupe ?? NSEvent.mouseLocation) }),
       !target.isKeyWindow
     {
       target.makeKey()

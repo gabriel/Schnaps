@@ -7,6 +7,25 @@ final class OverlayController: NSObject {
     private struct Pins {
         var areas: [CGRect]
         var distances: [DimensionSpan]
+
+        func distances(in bounds: CGRect) -> [DimensionSpan] {
+            // A display can keep its ID while changing resolution or orientation.
+            distances.compactMap { span in
+                var clipped = span
+                if span.isHorizontal {
+                    guard (bounds.minY...bounds.maxY).contains(span.start.y) else { return nil }
+                    clipped.start.x = max(bounds.minX, span.start.x)
+                    clipped.end.x = min(bounds.maxX, span.end.x)
+                    guard clipped.end.x > clipped.start.x else { return nil }
+                } else {
+                    guard (bounds.minX...bounds.maxX).contains(span.start.x) else { return nil }
+                    clipped.start.y = max(bounds.minY, span.start.y)
+                    clipped.end.y = min(bounds.maxY, span.end.y)
+                    guard clipped.end.y > clipped.start.y else { return nil }
+                }
+                return clipped
+            }
+        }
     }
 
     @MainActor
@@ -170,7 +189,7 @@ final class OverlayController: NSObject {
         let target = session.windows.first {
             $0.isKeyWindow && ($0.measurementView.selection != nil || $0.measurementView.heldDimensions != nil)
         }
-            ?? session.windows.first { $0.frame.contains(NSEvent.mouseLocation) }
+            ?? session.windows.first { $0.frame.containsDesktopPoint(NSEvent.mouseLocation) }
             ?? session.windows.first
         target?.makeKeyAndOrderFront(nil)
     }
@@ -229,7 +248,7 @@ final class OverlayController: NSObject {
             let view = window.measurementView
             let saved = pins[session.mode]?[window.displayID]
             view.pinned = (saved?.areas ?? []).map { $0.intersection(view.bounds) }.filter { !$0.isNull && !$0.isEmpty }
-            view.pinnedDistances = saved?.distances ?? []
+            view.pinnedDistances = saved?.distances(in: view.bounds) ?? []
         }
     }
 

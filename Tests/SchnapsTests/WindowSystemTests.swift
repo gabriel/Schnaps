@@ -4,6 +4,39 @@ import Testing
 
 extension OverlayStartupTests {
     @Test(.enabled(if: TestSession.visibleWindows), .timeLimit(.minutes(1)))
+    func displayChangeReleasesMissingPointerPinsAndKeepsKeyboardFocus() async throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let permission = ScreenRecordingPermission(defaults: defaults, preflight: { true })
+        let tools = DesignTools(defaults: defaults, windowSystem: WindowSystem(permission: permission))
+        let controller = DesignToolsController(state: tools, captureScreens: { [:] })
+        defer { controller.stop() }
+        controller.activate(.loupe)
+        controller.activate(.crosshair)
+        let prior = try #require(NSApp.windows.first { ($0.contentView as? DesignCanvas)?.state === tools && $0.isKeyWindow })
+        let screen = try #require(prior.screen)
+        let retained = screen.frame.desktopPoint(from: CGPoint(x: 30, y: 0))
+        let missing = CGPoint(x: NSScreen.screens.map(\.frame.maxX).max()! + 150, y: screen.frame.midY)
+        tools.frozenLoupe = missing
+        tools.frozenCrosshair = retained
+        tools.relativeOrigin = missing
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+        for _ in 0..<100 where prior.isVisible { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(!prior.isVisible)
+        #expect(tools.loupe && tools.frozenLoupe == nil)
+        #expect(tools.crosshair && tools.frozenCrosshair == retained)
+        #expect(tools.relativeOrigin == nil)
+        #expect(NSApp.windows.contains { ($0.contentView as? DesignCanvas)?.state === tools && $0.isKeyWindow })
+        tools.frozenCrosshair = missing
+        tools.frozenLoupe = retained
+        tools.relativeOrigin = retained
+        tools.rehomeMissingDisplays()
+        #expect(tools.frozenCrosshair == nil && tools.frozenLoupe == retained && tools.relativeOrigin == retained)
+    }
+
+    @Test(.enabled(if: TestSession.visibleWindows), .timeLimit(.minutes(1)))
     func markerScreenshotsCoverRotatedRulersAndFullGuideLines() async throws {
         _ = NSApplication.shared
         let screen = try #require(NSScreen.screens.first)

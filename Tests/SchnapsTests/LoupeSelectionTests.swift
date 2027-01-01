@@ -74,6 +74,10 @@ import Testing
   #expect(tools.frozenLoupe == CGPoint(x: screen.frame.minX + 10.75, y: screen.frame.maxY - 20.25))
   try press(126, flags: .shift)
   #expect(tools.frozenLoupe == CGPoint(x: screen.frame.minX + 10.75, y: screen.frame.maxY - 15.25))
+  // Dragging the label to the top edge can leave the sample at exactly local y=0.
+  tools.frozenLoupe = screen.frame.desktopPoint(from: CGPoint(x: 10, y: 0))
+  try press(125)
+  #expect(tools.frozenLoupe == screen.frame.desktopPoint(from: CGPoint(x: 10.25, y: 0.75)))
   try press(8, characters: "c", flags: .shift)
   #expect(tools.colorValue == "#FF0000")
   #expect(tools.swatches == ["#FF0000"])

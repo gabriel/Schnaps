@@ -681,7 +681,7 @@ final class DesignCanvas: NSView {
     let displays = connectedDisplays()
     let desktopPointer = display.frame.desktopPoint(from: point)
     if let drag = floatingDrag {
-      let destination = displays.first { $0.bounds.contains(desktopPointer) } ?? (displayID, display.frame)
+      let destination = displays.first { $0.bounds.containsDesktopPoint(desktopPointer) } ?? (displayID, display.frame)
       let dx = point.x - start.x
       let dy = point.y - start.y
       let sample = display.frame.desktopPoint(from: CGPoint(x: drag.sample.x + dx, y: drag.sample.y + dy))
@@ -773,7 +773,7 @@ final class DesignCanvas: NSView {
     case 123, 124, 125, 126:
       let global = state.frozenLoupe ?? NSEvent.mouseLocation
       // A pinned sample stays on its display even if the pointer moves elsewhere.
-      guard display.frame.contains(global), let frame = snapshot?() else { return true }
+      guard display.frame.containsDesktopPoint(global), let frame = snapshot?() else { return true }
       let local = CGPoint(x: global.x - display.frame.minX, y: display.frame.maxY - global.y)
       let selection = LoupeSelection(
         point: local, scaleX: frame.scaleX, scaleY: frame.scaleY,
