@@ -437,10 +437,9 @@ final class DesignTools: ObservableObject {
     copyColorValue(colorValue)
   }
   func copyColorValue(_ value: String) {
-    pasteboard.clearContents()
-    if !pasteboard.setString(value, forType: .string) {
-      error = "The color could not be copied. Try again."
-    }
+    let failure = L("The color could not be copied. Try again.")
+    if !pasteboard.replaceText(value) { error = failure }
+    else if error == failure { error = nil }
   }
   private func performFileAction(_ action: () throws -> Void) {
     do {

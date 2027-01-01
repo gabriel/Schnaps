@@ -112,10 +112,10 @@ final class TextInspectorSession: ObservableObject {
   @Published private(set) var favoriteFonts: [String: String]
   private let defaults: UserDefaults
   private let dialogs: FileDialogs
-  private let pasteboard: NSPasteboard
+  private let pasteboard: any TextPasteboard
 
   init(defaults: UserDefaults = .standard, dialogs: FileDialogs = FileDialogs(),
-       pasteboard: NSPasteboard = .general) {
+       pasteboard: any TextPasteboard = NSPasteboard.general) {
     self.defaults = defaults
     self.dialogs = dialogs
     self.pasteboard = pasteboard
@@ -159,8 +159,7 @@ final class TextInspectorSession: ObservableObject {
 
   func copyResult() {
     guard !output.isEmpty else { return }
-    pasteboard.clearContents()
-    pasteboard.setString(output, forType: .string)
+    error = pasteboard.replaceText(output) ? nil : L("The text could not be copied. Try again.")
   }
 
   func openTextFile() {

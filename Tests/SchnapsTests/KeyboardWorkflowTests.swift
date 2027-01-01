@@ -20,6 +20,43 @@ private func mouse(_ type: NSEvent.EventType, _ view: NSView, _ x: CGFloat, _ y:
 }
 
 extension OverlayStartupTests {
+    @Test func failedTextCopiesReportTheFailureAndAllowRetry() throws {
+        @MainActor final class Board: TextPasteboard {
+            var writable = false
+            var value: String?
+            func replaceText(_ text: String) -> Bool {
+                value = writable ? text : nil
+                return writable
+            }
+        }
+        let board = Board()
+        let failure = L("The text could not be copied. Try again.")
+        let view = MeasurementView(frame: CGRect(x: 0, y: 0, width: 500, height: 400),
+            scale: 1, snapshot: nil, mode: .area, pasteboard: board)
+        defer { view.retire() }
+        view.pinned = [CGRect(x: 50, y: 50, width: 80, height: 40)]
+        for distance in [false, true] {
+            if distance {
+                view.pinned = []
+                view.pinnedDistances = [DimensionSpan(start: .zero, end: CGPoint(x: 80, y: 0))]
+            }
+            board.writable = false
+            view.keyDown(with: try key(36))
+            #expect(board.value == nil && view.message == failure)
+            board.writable = true
+            view.keyDown(with: try key(36))
+            #expect(board.value?.contains("80") == true && view.message != failure)
+        }
+        let inspector = TextInspectorSession(pasteboard: board)
+        inspector.output = "manually edited"
+        board.writable = false
+        inspector.copyResult()
+        #expect(inspector.error == failure && inspector.output == "manually edited")
+        board.writable = true
+        inspector.copyResult()
+        #expect(inspector.error == nil && board.value == "manually edited")
+    }
+
     @Test func editingAPinReplacesAnyHeldOrPendingReading() throws {
         let frame = try testSnapshot()
         let pin = CGRect(x: 270, y: 280, width: 60, height: 70)

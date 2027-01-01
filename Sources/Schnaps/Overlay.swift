@@ -62,12 +62,12 @@ final class MeasurementView: NSView {
     private enum DragMode { case create, move, resize(fixed: CGPoint, grabbed: CGPoint) }
     private static let dragThreshold: CGFloat = 2
     private var dragMode = DragMode.create
-    private let pasteboard: NSPasteboard
+    private let pasteboard: any TextPasteboard
     private var unit: MeasurementUnit = .points
     private(set) var mode: MeasurementMode
     private var tolerance: Int
     private var tracking: NSTrackingArea?
-    private var message: String?
+    private(set) var message: String?
     private var messageTimer: Timer?
     private var deferredCommands: [NSEvent] = []
     private var useAlternativeColor = false
@@ -102,7 +102,7 @@ final class MeasurementView: NSView {
 
     init(frame: CGRect, scale: CGFloat, snapshot: ScreenSnapshot?, mode: MeasurementMode,
          freeze: Bool = UserDefaults.standard.bool(forKey: PreferenceKey.freezeScreen),
-         areaDetection: AreaDetection = AreaDetection(), pasteboard: NSPasteboard = .general) {
+         areaDetection: AreaDetection = AreaDetection(), pasteboard: any TextPasteboard = NSPasteboard.general) {
         self.pasteboard = pasteboard
         self.scale = scale
         self.freeze = freeze
@@ -672,18 +672,16 @@ final class MeasurementView: NSView {
     private func refresh() { onRefresh?() }
 
     private func copyDimensions(css: Bool) {
+        let failure = "The text could not be copied. Try again."
         guard let rect = selection ?? (heldDimensions ?? liveDimensions)?.rect ?? pinned.last else {
             if let distance = pinnedDistances.last {
-                pasteboard.clearContents()
-                pasteboard.setString(distancePresentation.distance(distance.length, scale: scale), forType: .string)
-                flash("Distance copied")
+                let value = distancePresentation.distance(distance.length, scale: scale)
+                flash(pasteboard.replaceText(value) ? "Distance copied" : failure)
             } else { flash("Move the pointer or drag a region first") }
             return
         }
         let value = presentation.clipboard(rect, scale: scale, forceCSS: css)
-        pasteboard.clearContents()
-        pasteboard.setString(value, forType: .string)
-        flash("Copied  \(value)")
+        flash(pasteboard.replaceText(value) ? L("Copied") + "  \(value)" : failure)
     }
     private func captureScreenshot(copy: Bool, togglePadding: Bool) {
         guard let region=selection ?? (heldDimensions ?? liveDimensions)?.rect ?? pinned.last,
