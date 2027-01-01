@@ -64,6 +64,18 @@ struct ToolInspectorView: View {
       .id(pane)
     }
     .background(Color(nsColor: .windowBackgroundColor))
+    .onChange(of: tools.selectedID, initial: true) {
+      guard let marker = tools.selected else { return }
+      if marker.tool == .screens { preset = marker.screenTemplate.name }
+      if marker.tool == .overlay {
+        breakpoint = BrowserPreview.breakpoints.contains(marker.width) ? marker.width : 960
+      }
+    }
+    .onChange(of: tools.selected?.width) {
+      if let marker = tools.selected, marker.tool == .overlay, BrowserPreview.breakpoints.contains(marker.width) {
+        breakpoint = marker.width
+      }
+    }
   }
 
   @ViewBuilder private var toolControls: some View {
@@ -291,7 +303,7 @@ struct ToolInspectorView: View {
       }
       Button("Apply Breakpoint") { tools.applyBreakpoint(breakpoint) }
       Button("Next Breakpoint") {
-        breakpoint = BrowserPreview.nextBreakpoint(after: breakpoint)
+        breakpoint = BrowserPreview.nextBreakpoint(after: tools.selected?.width ?? breakpoint)
         tools.applyBreakpoint(breakpoint)
       }
     }

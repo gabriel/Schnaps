@@ -41,17 +41,30 @@ struct DesignMarker: Identifiable, Codable, Equatable {
   var color = "0A84FFFF"
   var attachedWindow: UInt32?
   var topInset = 0.0, bottomInset = 0.0, leftInset = 0.0, rightInset = 0.0, keyboardHeight = 0.0
+  private(set) var screenTemplateID: String?
   var aspectRatio = 0.0
   var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
   var end: CGPoint {
     DesignGeometry.endpoint(origin: CGPoint(x: x, y: y), length: width, degrees: angle)
   }
+  var screenTemplate: ScreenTemplate {
+    if let saved = ScreenTemplate.presets.first(where: { $0.id == screenTemplateID }) { return saved }
+    // Older layouts only stored the geometry. Several templates share a size.
+    let matches = ScreenTemplate.presets.filter {
+      ($0.width == width && $0.height == height) || ($0.width == height && $0.height == width)
+    }
+    return matches.first { $0.top == topInset && $0.bottom == bottomInset } ?? matches.first ?? .standardPhone
+  }
   mutating func applyScreenTemplate(_ template: ScreenTemplate) {
+    screenTemplateID = template.id
     aspectRatio = 0
     width = template.width
     height = template.height
     topInset = template.top
     bottomInset = template.bottom
+    leftInset = 0
+    rightInset = 0
+    keyboardHeight = 0
   }
   mutating func validate() {
     x = x.isFinite ? min(100000, max(-100000, x)) : 100
@@ -543,8 +556,9 @@ final class DesignTools: ObservableObject {
       try data.write(to: imageFolder.appendingPathComponent(name), options: .atomic)
       update {
         $0.imageName = name
-        $0.width = Double(cg.width) / image.size.width > 1 ? image.size.width : Double(cg.width)
-        $0.height = image.size.height
+        // Use one scale for both axes, even when low DPI metadata makes the logical size larger.
+        $0.width = min(Double(cg.width), image.size.width)
+        $0.height = $0.width * Double(cg.height) / Double(cg.width)
       }
     } catch { self.error = error.localizedDescription }
   }

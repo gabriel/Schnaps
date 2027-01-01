@@ -287,6 +287,12 @@ extension OverlayStartupTests {
             _ = opacity.accessibilityPerformIncrement?()
             #expect((tools.selected?.opacity ?? 0) > 0.6)
             #expect(tools.selected?.columns == 2 && tools.selected?.rows == 2)
+            let laptop = try #require(ScreenTemplate.otherDevices.first)
+            tools.add(.screens, screen: screen, screenTemplate: laptop)
+            await Task.yield()
+            try await ui.press("Apply Template")
+            #expect(tools.selected?.rect.size == CGSize(width: laptop.width, height: laptop.height))
+            #expect(tools.selected?.topInset == laptop.top)
         }
     }
 
@@ -319,12 +325,20 @@ extension OverlayStartupTests {
             #expect(tools.selected?.width == 960)
             try await ui.press("Next Breakpoint")
             #expect(tools.selected?.width == 1024)
+            tools.update { $0.width = 320 }
+            try await ui.press("Next Breakpoint")
+            #expect(tools.selected?.width == 375)
+            tools.update { $0.width = 500 }
+            try await ui.press("Next Breakpoint")
+            #expect(tools.selected?.width == 768)
             try await ui.press("Remove Image")
             #expect(tools.selected?.imageName == nil)
             try await ui.press("Copy Screenshot")
             try await ui.press("Save Screenshot")
             #expect(captures == [true, false])
         }
+        tools.attachImage(NSImage(cgImage: try testSnapshot().image, size: CGSize(width: 400, height: 400)))
+        #expect(tools.selected?.rect.size == CGSize(width: 200, height: 200))
     }
 
     @Test func loupeInspectorUsesPrivateClipboardAndPalette() async throws {
