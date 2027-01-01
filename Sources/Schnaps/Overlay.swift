@@ -62,14 +62,14 @@ final class MeasurementView: NSView {
     private enum DragMode { case create, move, resize(fixed: CGPoint, grabbed: CGPoint) }
     private static let dragThreshold: CGFloat = 2
     private var dragMode = DragMode.create
-    private let pasteboard: NSPasteboard
+    private let pasteboard: any TextPasteboard
     private var unit: MeasurementUnit = .points
     private(set) var mode: MeasurementMode
     private var tolerance: Int
     private var tracking: NSTrackingArea?
-    private var message: String?
+    private(set) var message: String?
     private var messageTimer: Timer?
-    private var interactionGeneration = UUID()
+    private var deferredCommands: [NSEvent] = []
     private var useAlternativeColor = false
     private var messageAlpha: CGFloat = 1
     private var presentation: MeasurementPresentation {
@@ -102,7 +102,7 @@ final class MeasurementView: NSView {
 
     init(frame: CGRect, scale: CGFloat, snapshot: ScreenSnapshot?, mode: MeasurementMode,
          freeze: Bool = UserDefaults.standard.bool(forKey: PreferenceKey.freezeScreen),
-         areaDetection: AreaDetection = AreaDetection(), pasteboard: NSPasteboard = .general) {
+         areaDetection: AreaDetection = AreaDetection(), pasteboard: any TextPasteboard = NSPasteboard.general) {
         self.pasteboard = pasteboard
         self.scale = scale
         self.freeze = freeze
@@ -147,14 +147,30 @@ final class MeasurementView: NSView {
         }
         if detectionRegion != nil { detectSelectedArea() }
         updateLiveDimensions(); needsDisplay=true
+        if !areaDetection.isPending { finishDeferredCommands() }
     }
     private func detectSelectedArea() {
         guard let snapshot, let region = detectionRegion else { return }
+        if areaDetection.isPending { deferredCommands.removeAll() }
         areaDetection.request(snapshot: snapshot, region: region, tolerance: tolerance) { [weak self] detected in
             guard let self else { return }
             self.selection = detected ?? region
             self.needsDisplay = true
+            self.finishDeferredCommands()
         }
+    }
+
+    private func cancelDetection() {
+        deferredCommands.removeAll()
+        areaDetection.cancel()
+    }
+
+    private func finishDeferredCommands() {
+        let commands = deferredCommands
+        deferredCommands.removeAll()
+        // A failed first capture leaves a usable drawn rectangle, but no reading for a click.
+        guard pendingDimensionPoint == nil else { return }
+        for event in commands { performCommand(with: event) }
     }
 
     func reportScreenshotError(_ text: String) { flash(text) }
@@ -203,7 +219,7 @@ final class MeasurementView: NSView {
 
     func initializePointer(at screenPoint: CGPoint) {
         guard let window, pressedMouseButton == nil else { return }
-        pointerIsInside = window.frame.contains(screenPoint)
+        pointerIsInside = window.frame.containsDesktopPoint(screenPoint)
         cursor = convert(window.convertPoint(fromScreen: screenPoint), from: nil)
         // Every panel can receive tracking events as the overlay takes focus.
         if mode == .findDimensions {
@@ -217,6 +233,12 @@ final class MeasurementView: NSView {
         if pointerIsInside, initialPointer == nil, selection == nil, heldDimensions == nil, mode == .findDimensions {
             liveDimensions = dimensions(at: cursor)
         } else { liveDimensions = nil }
+    }
+
+    private func clearReading() {
+        pendingDimensionPoint = nil
+        heldDimensions = nil
+        liveDimensions = nil
     }
 
     private func rounded(_ point: CGPoint) -> CGPoint {
@@ -234,7 +256,7 @@ final class MeasurementView: NSView {
     override func mouseDown(with event: NSEvent) {
         pressedMouseButton = event.buttonNumber
         initialPointer = nil
-        areaDetection.cancel()
+        cancelDetection()
         pointerIsInside = true
         window?.makeFirstResponder(self)
         modifierFlags = event.modifierFlags
@@ -276,8 +298,7 @@ final class MeasurementView: NSView {
             return
         }
         dragMode = .create
-        pendingDimensionPoint = nil
-        heldDimensions = nil
+        clearReading()
         selection = nil
         needsDisplay = true
     }
@@ -293,7 +314,9 @@ final class MeasurementView: NSView {
         if let drag = controlDrag {
             let dx = point.x - anchor.x, dy = point.y - anchor.y
             if case .guide(let index) = drag.target {
-                guides[index].position = drag.position + (guides[index].vertical ? dx : dy)
+                let vertical = guides[index].vertical
+                let position = drag.position + (vertical ? dx : dy)
+                guides[index].position = max(0, min(position, vertical ? bounds.width : bounds.height))
             } else {
                 let minX = drag.spans.map { min($0.start.x, $0.end.x) }.min() ?? 0
                 let maxX = drag.spans.map { max($0.start.x, $0.end.x) }.max() ?? 0
@@ -356,7 +379,7 @@ final class MeasurementView: NSView {
                 detectSelectedArea()
             }
         }
-        if dragging, selection != nil {
+        if selection != nil || heldDimensions != nil || pendingDimensionPoint != nil {
             (window as? OverlayWindow)?.focusSelection()
         }
         dragging = false
@@ -376,7 +399,7 @@ final class MeasurementView: NSView {
     private func beginManualDrag() {
         controlDrag = nil
         consumedClick = false
-        areaDetection.cancel()
+        cancelDetection()
         pointerIsInside = true
         cursor = anchor
         manualDrag = true
@@ -384,9 +407,7 @@ final class MeasurementView: NSView {
         original = nil
         dragMode = .create
         selection = nil
-        pendingDimensionPoint = nil
-        heldDimensions = nil
-        liveDimensions = nil
+        clearReading()
     }
 
     override func rightMouseDragged(with event: NSEvent) {
@@ -419,24 +440,28 @@ final class MeasurementView: NSView {
     override func keyDown(with event: NSEvent) {
         let character = event.charactersIgnoringModifiers?.lowercased()
         let usesMeasuredArea = [UInt16(36), 76, 49].contains(event.keyCode) || ["c", "p"].contains(character ?? "")
-        if areaDetection.isPending && usesMeasuredArea {
-            let completion = areaDetection.completionForCurrent()
-            let generation = interactionGeneration
-            Task { [weak self] in
-                guard await completion.value, let self, self.interactionGeneration == generation else { return }
-                self.keyDown(with: event)
-            }
+        let pinsDistance = !event.modifierFlags.contains(.shift) && (character == "h" || character == "v")
+        let awaitingFrame = snapshot == nil && isPresentationSuppressed
+        // A completed gesture can precede both the first frame and its object scan.
+        let measuringArea = areaDetection.isPending || (awaitingFrame && detectionRegion != nil)
+        let measuringClick = awaitingFrame && pendingDimensionPoint != nil
+        if (usesMeasuredArea && (measuringArea || measuringClick)) || (pinsDistance && measuringClick) {
+            if !event.isARepeat { deferredCommands.append(event) }
             return
         }
+        performCommand(with: event)
+    }
+
+    private func performCommand(with event: NSEvent) {
         let shift = event.modifierFlags.contains(.shift)
         let command = event.modifierFlags.contains(.command)
         switch event.keyCode {
-        case 53: areaDetection.cancel(); onClose?()
+        case 53: cancelDetection(); onClose?()
         case 36, 76: copyDimensions(css: shift)
         case 49: pin()
         case 51, 117:
             cancelMouseInteraction()
-            areaDetection.cancel()
+            cancelDetection()
             if selection != nil { selection = nil; detectionRegion = nil }
             else if heldDimensions != nil { heldDimensions = nil }
             else if pendingDimensionPoint != nil { pendingDimensionPoint = nil }
@@ -444,7 +469,7 @@ final class MeasurementView: NSView {
             else if !pinned.isEmpty { pinned.removeLast() }
             updateLiveDimensions()
         case 123, 124, 125, 126:
-            areaDetection.cancel()
+            cancelDetection()
             guard let rect = selection else { return }
             detectionRegion = nil
             let step: CGFloat = (shift ? 10 : 1) / (presentation.unit == .pixels ? scale : 1)
@@ -474,8 +499,8 @@ final class MeasurementView: NSView {
             case "z" where command:
                 if !pinned.isEmpty {
                     cancelMouseInteraction()
-                    areaDetection.cancel()
-                    pendingDimensionPoint = nil
+                    cancelDetection()
+                    clearReading()
                     selection = pinned.removeLast(); detectionRegion = nil
                 }
             case "h":
@@ -622,13 +647,11 @@ final class MeasurementView: NSView {
     }
 
     private func resetTransientMeasurements() {
-        interactionGeneration = UUID()
-        areaDetection.cancel()
+        cancelDetection()
         guides.removeAll()
         detectionRegion = nil
         selection = nil
-        pendingDimensionPoint = nil
-        heldDimensions = nil
+        clearReading()
         original = nil
         toleranceScroll = nil
         modifierFlags = []
@@ -637,7 +660,6 @@ final class MeasurementView: NSView {
         messageTimer = nil
         message = nil
         cancelMouseInteraction()
-        liveDimensions = nil
         initialPointer = mode == .findDimensions ? cursor : nil
     }
 
@@ -650,18 +672,16 @@ final class MeasurementView: NSView {
     private func refresh() { onRefresh?() }
 
     private func copyDimensions(css: Bool) {
+        let failure = "The text could not be copied. Try again."
         guard let rect = selection ?? (heldDimensions ?? liveDimensions)?.rect ?? pinned.last else {
             if let distance = pinnedDistances.last {
-                pasteboard.clearContents()
-                pasteboard.setString(distancePresentation.distance(distance.length, scale: scale), forType: .string)
-                flash("Distance copied")
+                let value = distancePresentation.distance(distance.length, scale: scale)
+                flash(pasteboard.replaceText(value) ? "Distance copied" : failure)
             } else { flash("Move the pointer or drag a region first") }
             return
         }
         let value = presentation.clipboard(rect, scale: scale, forceCSS: css)
-        pasteboard.clearContents()
-        pasteboard.setString(value, forType: .string)
-        flash("Copied  \(value)")
+        flash(pasteboard.replaceText(value) ? L("Copied") + "  \(value)" : failure)
     }
     private func captureScreenshot(copy: Bool, togglePadding: Bool) {
         guard let region=selection ?? (heldDimensions ?? liveDimensions)?.rect ?? pinned.last,
@@ -876,6 +896,7 @@ final class MeasurementView: NSView {
             // Keep an existing active selection by pinning it before restoring another one.
             let restored = pinned.remove(at: index)
             if let selection { pinned.append(selection) }
+            clearReading()
             selection = restored
             original = restored
         case .distances(let index, let count):

@@ -102,34 +102,47 @@ public enum ColorPalette {
       defer { position += 2 }
       return UInt16(bytes[position]) << 8 | UInt16(bytes[position + 1])
     }
-    let version = try word()
-    let count = Int(try word())
-    guard [1, 2].contains(version), count <= 128 else {
-      throw TextCodecError.invalid("Choose an RGB ACO palette with up to 128 colors.")
-    }
-    var colors: [InspectorColor] = []
-    for _ in 0..<count {
-      let space = try word()
-      let r = try word()
-      let g = try word()
-      let b = try word()
-      _ = try word()
-      guard space == 0 else {
-        throw TextCodecError.invalid(
-          "This ACO uses a non-RGB color space. Convert it to RGB before importing.")
+    func section(version: UInt16) throws -> [InspectorColor] {
+      let count = Int(try word())
+      guard [1, 2].contains(version), count <= 128 else {
+        throw TextCodecError.invalid("Choose an RGB ACO palette with up to 128 colors.")
       }
-      colors.append(
-        InspectorColor(red: Double(r) / 65535, green: Double(g) / 65535, blue: Double(b) / 65535))
-      if version == 2 {
-        let high = try word()
-        let low = try word()
-        let units = Int(high) << 16 | Int(low)
-        guard units <= 10000, position + units * 2 <= bytes.count else {
-          throw TextCodecError.invalid("Invalid ACO color name.")
+      var colors: [InspectorColor] = []
+      for _ in 0..<count {
+        let space = try word()
+        let r = try word()
+        let g = try word()
+        let b = try word()
+        _ = try word()
+        guard space == 0 else {
+          throw TextCodecError.invalid(
+            "This ACO uses a non-RGB color space. Convert it to RGB before importing.")
         }
-        position += units * 2
+        colors.append(
+          InspectorColor(red: Double(r) / 65535, green: Double(g) / 65535, blue: Double(b) / 65535))
+        if version == 2 {
+          let high = try word()
+          let low = try word()
+          let units = Int(high) << 16 | Int(low)
+          guard units <= 10000, position + units * 2 <= bytes.count else {
+            throw TextCodecError.invalid("Invalid ACO color name.")
+          }
+          position += units * 2
+        }
       }
+      return colors
     }
-    return colors
+
+    let version = try word()
+    let colors = try section(version: version)
+    guard position < bytes.count else { return colors }
+    // A combined palette repeats the RGB list in a named v2 section. Validate it
+    // before the caller adds anything to the saved palette.
+    guard version == 1, try word() == 2 else { throw TextCodecError.invalid("Invalid ACO palette.") }
+    let named = try section(version: 2)
+    guard named.count == colors.count, position == bytes.count else {
+      throw TextCodecError.invalid("Invalid ACO palette.")
+    }
+    return named
   }
 }

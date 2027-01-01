@@ -5,6 +5,8 @@ import AppKit
 import MeasurementCore
 
 struct ScreenSnapshot: Sendable {
+    typealias Capture = @MainActor () async throws -> [CGDirectDisplayID: ScreenSnapshot]
+
     let image: CGImage
     let pixels: PixelBuffer
     let scaleX: CGFloat
@@ -42,9 +44,41 @@ struct ScreenSnapshot: Sendable {
         return result
     }
 
-    @MainActor
-    static func capture() async throws -> [CGDirectDisplayID: ScreenSnapshot] {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+    @MainActor static func capture() async throws -> [CGDirectDisplayID: ScreenSnapshot] {
+        try await capture(includingMarks: true)
+    }
+
+    /// Even an empty measurement canvas has a hit-testable backing that darkens captured colors.
+    /// Live tools also need to avoid sampling their own lines or magnifying the previous frame.
+    /// Keep ordinary windows (including Schnaps previews) in the sample.
+    @MainActor static func sample() async throws -> [CGDirectDisplayID: ScreenSnapshot] {
+        try await capture(includingMarks: false)
+    }
+
+    @MainActor private static func capture(includingMarks: Bool) async throws -> [CGDirectDisplayID: ScreenSnapshot] {
+        var excluded = Set<Int>()
+        for window in NSApp.windows where window.isVisible {
+            // The floating controls are still interactive above a frozen canvas.
+            // Including them would leave a second toolbar behind after moving it.
+            if let palette = window.delegate as? ToolOverlayController {
+                excluded.insert(window.windowNumber)
+                if let inspector = palette.inspectorWindow { excluded.insert(inspector.windowNumber) }
+            } else if !includingMarks && (window is OverlayWindow || window is DesignPanel) {
+                excluded.insert(window.windowNumber)
+            }
+        }
+        CATransaction.flush()
+        var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        // Widen the ScreenCaptureKit ID. AppKit window numbers can be negative or outside UInt32.
+        var overlays = content.windows.filter { excluded.contains(Int($0.windowID)) }
+        // A new panel can already be visible in the next screenshot while missing
+        // from the window list. Bound retries in case it closes during discovery.
+        for _ in 0..<2 {
+            guard overlays.count < excluded.count else { break }
+            try await Task.sleep(for: .milliseconds(16))
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            overlays = content.windows.filter { excluded.contains(Int($0.windowID)) }
+        }
         var snapshots: [CGDirectDisplayID: ScreenSnapshot] = [:]
         for screen in NSScreen.screens {
             guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value,
@@ -54,7 +88,7 @@ struct ScreenSnapshot: Sendable {
             config.height = Int(screen.frame.height * screen.backingScaleFactor)
             config.showsCursor = false
             config.captureResolution = .best
-            let filter = SCContentFilter(display: display, excludingWindows: [])
+            let filter = SCContentFilter(display: display, excludingWindows: overlays)
             try Task.checkCancellation()
             let logicalSize = screen.frame.size
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)

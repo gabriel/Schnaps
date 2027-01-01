@@ -41,13 +41,21 @@ public enum TextCodec {
       return "\""
         + text.unicodeScalars.map { s in
           switch s.value {
-          case 10: "\\n"
-          case 13: "\\r"
+          case 7: "\\a"
+          case 8: "\\b"
           case 9: "\\t"
-          case 0: "\\000"
+          case 10: "\\n"
+          case 11: "\\v"
+          case 12: "\\f"
+          case 13: "\\r"
           case 34: "\\\""
+          case 63: "\\?"  // Prevent C trigraphs such as ??/ from changing the literal.
           case 92: "\\\\"
           case 32...126: String(s)
+          case 0...31, 127...159:
+            // C before C23 rejects control characters in universal character names.
+            // Three octal digits per UTF-8 byte keep a following digit separate.
+            String(s).utf8.map { String(format: "\\%03o", UInt32($0)) }.joined()
           case 0...0xffff: String(format: "\\u%04X", s.value)
           default: String(format: "\\U%08X", s.value)
           }
@@ -64,14 +72,37 @@ public enum TextCodec {
     switch format {
     case .plain: return text
     case .url:
-      guard let result = text.removingPercentEncoding else {
+      // Foundation on older systems consumes a leading percent-encoded UTF-8 BOM.
+      // Decode escapes as bytes so U+FEFF survives at every position.
+      func hexDigit(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 48...57: byte - 48
+        case 65...70: byte - 65 + 10
+        case 97...102: byte - 97 + 10
+        default: nil
+        }
+      }
+      var input = text.utf8.makeIterator()
+      var output: [UInt8] = []
+      output.reserveCapacity(text.utf8.count)
+      while let byte = input.next() {
+        if byte == UInt8(ascii: "%") {
+          guard let high = input.next().flatMap(hexDigit), let low = input.next().flatMap(hexDigit) else {
+            throw TextCodecError.invalid("Invalid percent encoding.")
+          }
+          output.append(high << 4 | low)
+        } else {
+          output.append(byte)
+        }
+      }
+      guard let result = String(validating: output, as: UTF8.self) else {
         throw TextCodecError.invalid("Invalid percent encoding.")
       }
       return result
     case .bytes, .nsData:
-      let value = text.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(
-        in: CharacterSet(charactersIn: "<>"))
-      let hex = value.filter { !$0.isWhitespace }
+      let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+      let bytes = value.hasPrefix("<") && value.hasSuffix(">") ? value.dropFirst().dropLast() : value[...]
+      let hex = bytes.filter { !$0.isWhitespace }
       guard hex.count % 2 == 0, hex.allSatisfy({ $0.isHexDigit }) else {
         throw TextCodecError.invalid("Enter pairs of hexadecimal UTF-8 bytes.")
       }
@@ -86,7 +117,7 @@ public enum TextCodec {
         data.append(byte)
         index = next
       }
-      guard let decoded = String(data: data, encoding: .utf8) else {
+      guard let decoded = String(validating: data, as: UTF8.self) else {
         throw TextCodecError.invalid("These bytes are not valid UTF-8.")
       }
       return decoded
@@ -94,10 +125,10 @@ public enum TextCodec {
       let regex = try NSRegularExpression(
         pattern: "&(#[xX][0-9a-fA-F]+|#[0-9]+|[A-Za-z][A-Za-z0-9]+);")
       let source = text as NSString
-      var result = text
-      for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length))
-        .reversed()
-      {
+      // Append untouched UTF-16 ranges once. Editing the entire string per reference is quadratic.
+      var result = ""
+      var start = 0
+      for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
         let entity = source.substring(with: match.range(at: 1))
         var decoded: String?
         if entity.hasPrefix("#") {
@@ -111,10 +142,16 @@ public enum TextCodec {
         } else {
           decoded = HTMLEntities.values[entity]
         }
-        if let decoded, let range = Range(match.range, in: result) {
-          result.replaceSubrange(range, with: decoded)
+        if let decoded {
+          if start < match.range.location {
+            result += source.substring(with: NSRange(location: start, length: match.range.location - start))
+          }
+          result += decoded
+          start = NSMaxRange(match.range)
         }
       }
+      if start == 0 { return text }
+      result += source.substring(from: start)
       return result
     case .cString:
       var input = Array(text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars)
@@ -168,23 +205,22 @@ public enum TextCodec {
           continue
         }
         let count = escape == "u" ? 4 : escape == "U" ? 8 : 0
-        guard count > 0, index + count <= input.count,
-          let code = UInt32(
-            String(String.UnicodeScalarView(input[index..<index + count])), radix: 16),
-          let value = Unicode.Scalar(code)
+        let digits = input[index...].prefix(count)
+        guard count > 0, digits.count == count,
+          let value = hexScalar(String(String.UnicodeScalarView(digits)))
         else { throw TextCodecError.invalid("Invalid C escape or Unicode scalar.") }
         append(value)
         index += count
       }
-      guard let result = String(data: output, encoding: .utf8) else {
+      guard let result = String(validating: output, as: UTF8.self) else {
         throw TextCodecError.invalid("Escaped bytes are not valid UTF-8.")
       }
       return result
     case .named:
       var output = String.UnicodeScalarView()
       for line in text.split(whereSeparator: \.isNewline) {
-        guard let token = line.split(separator: " ").first, token.hasPrefix("U+"),
-          let code = UInt32(token.dropFirst(2), radix: 16), let scalar = Unicode.Scalar(code)
+        guard let token = line.split(whereSeparator: \.isWhitespace).first, token.hasPrefix("U+"),
+          let scalar = hexScalar(token.dropFirst(2))
         else {
           throw TextCodecError.invalid(
             "Each line must begin with a Unicode code point, for example U+0041.")
@@ -194,9 +230,15 @@ public enum TextCodec {
       return String(output)
     }
   }
+  private static func hexScalar(_ digits: some StringProtocol) -> Unicode.Scalar? {
+    // Integer parsers accept signs, which are not valid in Unicode escapes.
+    guard digits.allSatisfy(\.isHexDigit), let code = UInt32(digits, radix: 16) else { return nil }
+    return Unicode.Scalar(code)
+  }
+
   public static func repairMojibake(_ text: String) -> String? {
     guard let bytes = text.data(using: .windowsCP1252),
-      let decoded = String(data: bytes, encoding: .utf8), decoded != text
+      let decoded = String(validating: bytes, as: UTF8.self), decoded != text
     else { return nil }
     return decoded
   }

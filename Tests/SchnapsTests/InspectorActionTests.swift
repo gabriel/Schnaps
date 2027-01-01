@@ -226,7 +226,7 @@ extension OverlayStartupTests {
         let display = DesignTools.displayID(try #require(NSScreen.main))
         let frame = try testSnapshot()
         var captures = 0
-        let controller = DesignToolsController(state: tools, captureScreens: {
+        let controller = DesignToolsController(state: tools, sampleScreens: {
             captures += 1
             return [display: frame]
         })
@@ -238,10 +238,22 @@ extension OverlayStartupTests {
         tools.retinaPreview = true
         for _ in 0..<100 where captures == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(captures > 0)
-        tools.hide()
+        let canvas = try #require(NSApp.windows.compactMap { $0.contentView as? DesignCanvas }
+            .first { $0.state === tools && DesignTools.displayID($0.display) == display })
+        #expect(canvas.snapshot?() != nil)
+        // Disabling the last pixel consumer must restore a transparent screen marker.
+        tools.retinaPreview = false
+        #expect(tools.hasVisibleMarkers)
+        #expect(canvas.snapshot?() == nil)
         let stopped = captures
         try await Task.sleep(for: .milliseconds(300))
         #expect(captures == stopped)
+        controller.activate(.loupe)
+        for _ in 0..<100 where canvas.snapshot?() == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(canvas.snapshot?() != nil)
+        controller.activate(.loupe)
+        #expect(tools.hasVisibleMarkers && canvas.snapshot?() == nil)
+        tools.hide()
     }
 
     @Test func screenInspectorGeometryAndGrid() async throws {
@@ -275,6 +287,12 @@ extension OverlayStartupTests {
             _ = opacity.accessibilityPerformIncrement?()
             #expect((tools.selected?.opacity ?? 0) > 0.6)
             #expect(tools.selected?.columns == 2 && tools.selected?.rows == 2)
+            let laptop = try #require(ScreenTemplate.otherDevices.first)
+            tools.add(.screens, screen: screen, screenTemplate: laptop)
+            await Task.yield()
+            try await ui.press("Apply Template")
+            #expect(tools.selected?.rect.size == CGSize(width: laptop.width, height: laptop.height))
+            #expect(tools.selected?.topInset == laptop.top)
         }
     }
 
@@ -307,12 +325,20 @@ extension OverlayStartupTests {
             #expect(tools.selected?.width == 960)
             try await ui.press("Next Breakpoint")
             #expect(tools.selected?.width == 1024)
+            tools.update { $0.width = 320 }
+            try await ui.press("Next Breakpoint")
+            #expect(tools.selected?.width == 375)
+            tools.update { $0.width = 500 }
+            try await ui.press("Next Breakpoint")
+            #expect(tools.selected?.width == 768)
             try await ui.press("Remove Image")
             #expect(tools.selected?.imageName == nil)
             try await ui.press("Copy Screenshot")
             try await ui.press("Save Screenshot")
             #expect(captures == [true, false])
         }
+        tools.attachImage(NSImage(cgImage: try testSnapshot().image, size: CGSize(width: 400, height: 400)))
+        #expect(tools.selected?.rect.size == CGSize(width: 200, height: 200))
     }
 
     @Test func loupeInspectorUsesPrivateClipboardAndPalette() async throws {
@@ -500,7 +526,8 @@ extension OverlayStartupTests {
         }
         let fixture = NSBitmapImageRep(cgImage: try testSnapshot().image)
         try fixture.representation(using: .png, properties: [:])?.write(to: file)
-        let permission = ScreenRecordingPermission(defaults: defaults, preflight: { true })
+        var allowed = true
+        let permission = ScreenRecordingPermission(defaults: defaults, preflight: { allowed })
         let tools = DesignTools(defaults: defaults, windowSystem: WindowSystem(permission: permission,
             shareable: { [DesignWindow(id: 15, title: "Test window")] }))
         let model = ImagePreview(pasteboard: board, dialogs: FileDialogs(choose: { _ in file }),
@@ -525,6 +552,15 @@ extension OverlayStartupTests {
             await model.readWindow()
             #expect(model.image?.size.width == 99 && model.error == nil)
             try await ui.press("Move")
+            allowed = false
+            try await ui.press("Refresh Windows")
+            await tools.windowRefresh?.value
+            #expect(model.windowListError?.contains("Screen Recording") == true)
+            #expect(model.windowID == nil && !model.live && model.image == nil)
+            allowed = true
+            try await ui.press("Refresh Windows")
+            await tools.windowRefresh?.value
+            #expect(model.windowListError == nil && tools.availableWindows.map(\.id) == [15])
         }
     }
 

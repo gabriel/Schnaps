@@ -4,6 +4,56 @@ import WebKit
 @testable import Schnaps
 
 extension OverlayStartupTests {
+  @Test(.enabled(if: TestSession.visibleWindows), .timeLimit(.minutes(1)), arguments: [false, true])
+  func fullPagePNGIncludesOverflowAndDoesNotSnapOrShiftTiles(rightToLeft: Bool) async throws {
+    _ = NSApplication.shared
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let model = BrowserPreview(dialogs: FileDialogs(choose: { _ in url }))
+    let panel = NSPanel(contentRect: CGRect(x: 50, y: 50, width: 320, height: 200),
+                        styleMask: .borderless, backing: .buffered, defer: false)
+    panel.isReleasedWhenClosed = false
+    let view = model.webView
+    panel.contentView = view
+    panel.orderFrontRegardless()
+    defer { panel.close() }
+    view.loadHTMLString("""
+      <!doctype html><html dir="\(rightToLeft ? "rtl" : "ltr")" style="scroll-snap-type: y mandatory !important"><style>
+      html {scroll-behavior:smooth} body {margin:0}
+      section {width:550px;height:260px;scroll-snap-align:start}
+      header {position:sticky;top:24px;height:20px;background:black}
+      </style><body><section style="background:red"></section>
+      <section style="background:lime"><header></header></section>
+      <section style="background:linear-gradient(to right,blue 400px,red 400px);height:130px"></section>
+      """, baseURL: nil)
+    for _ in 0..<200 where !model.canExport { try await Task.sleep(for: .milliseconds(25)) }
+    try #require(model.canExport)
+    let left = rightToLeft ? -120 : 120
+    _ = try await view.evaluateJavaScript("scrollTo({left:\(left),top:260,behavior:'instant'})")
+    model.export(png: true)
+    for _ in 0..<200 where model.busy { try await Task.sleep(for: .milliseconds(25)) }
+    try #require(model.error == nil)
+    let bitmap = try #require(NSBitmapImageRep(data: Data(contentsOf: url)))
+    #expect(bitmap.pixelsHigh == 650)
+    #expect(bitmap.pixelsWide == 550)
+    let samples = [(100, 220, NSColor.red), (100, 259, .red), (100, 265, .black),
+                   (100, 286, .green), (100, 519, .green), (100, 520, .blue),
+                   (390, 649, .blue), (549, 649, .red)]
+    for (x, y, color) in samples where x < bitmap.pixelsWide && y < bitmap.pixelsHigh {
+      let actual = try #require(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+      let target = try #require(color.usingColorSpace(.sRGB))
+      #expect(abs(actual.redComponent - target.redComponent) < 0.25
+        && abs(actual.greenComponent - target.greenComponent) < 0.25
+        && abs(actual.blueComponent - target.blueComponent) < 0.25, "Wrong pixel at \(x), \(y)")
+    }
+    let restored = try await view.evaluateJavaScript("""
+      scrollX === \(left) && scrollY === 260 &&
+      document.documentElement.getAttribute('style') === 'scroll-snap-type: y mandatory !important' &&
+      !document.body.hasAttribute('style') && !document.querySelector('header').hasAttribute('style')
+      """)
+    #expect(restored as? Bool == true)
+  }
+
   @Test(.enabled(if: TestSession.visibleWindows),
         .timeLimit(.minutes(1)))
   func fullPageExportsRestoreScrolledPreview() async throws {
@@ -27,7 +77,10 @@ extension OverlayStartupTests {
       <!doctype html><style>
       html {scroll-behavior:smooth} body {margin:0} div {height:200px}
       header {position:fixed;top:0;width:100%;height:20px;background:black}
-      </style><header></header>
+      output {position:fixed;left:50%;top:60px;transform:translate(-50%,-50%);
+              width:80px;height:20px;margin-left:4px;background:black}
+      footer {position:fixed;right:12px;bottom:0;width:32px;height:24px;background:black}
+      </style><header></header><output></output><footer></footer>
       <div style="background:red"></div><div style="background:lime"></div>
       <div style="background:blue;height:130px"></div>
       """, baseURL: nil)
@@ -64,8 +117,16 @@ extension OverlayStartupTests {
       #expect(abs(color.greenComponent - target.greenComponent) < 0.25)
       #expect(abs(color.blueComponent - target.blueComponent) < 0.25)
     }
+    // The translated badge stays centered once. The footer appears only at the page bottom.
+    for (x, y, expected) in [(contentWidth / 2 + 32, 65, CGFloat(0)),
+                             (contentWidth / 2 - 60, 55, 1),
+                             (contentWidth - 24, 190, 1), (contentWidth - 24, 526, 0)] {
+      let color = try #require(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+      #expect(abs(color.redComponent - expected) < 0.25
+        && color.greenComponent < 0.25 && color.blueComponent < 0.25, "Wrong fixed element at \(x), \(y)")
+    }
     let restored = try await view.evaluateJavaScript(
-      "scrollY === 100 && !document.querySelector('header').hasAttribute('style')")
+      "scrollY === 100 && !document.querySelector('header[style],output[style],footer[style]')")
     #expect(restored as? Bool == true)
     let pdfURL = folder.appendingPathComponent("page.pdf")
     try await export(png: false, to: pdfURL)
@@ -124,7 +185,7 @@ extension OverlayStartupTests {
 
 extension OverlayStartupTests {
   @Test(.enabled(if: TestSession.visibleWindows), .timeLimit(.minutes(1)))
-  func exportInterruptedByReloadNeverOffersAStaleFile() async throws {
+  func exportInterruptedByResizeOrReloadNeverOffersAStaleFile() async throws {
     _ = NSApplication.shared
     let sample = try testSnapshot()
     var writes = 0
@@ -133,6 +194,10 @@ extension OverlayStartupTests {
       snapshot: { view, _ in
         attempts += 1
         if attempts == 1 { return NSImage(size: .zero) }
+        if attempts == 2 {
+          view.window?.setContentSize(NSSize(width: 380, height: 220))
+          return NSImage(cgImage: sample.image, size: .zero)
+        }
         // A same-URL reload can start at any tile, including the final one.
         let delegate = view.navigationDelegate as? BrowserPreview
         delegate?.webView(view, didStartProvisionalNavigation: nil)
@@ -146,19 +211,19 @@ extension OverlayStartupTests {
     panel.orderFrontRegardless()
     model.webView.loadHTMLString("<!doctype html><body style='margin:0'>One tile</body>", baseURL: nil)
     for _ in 0..<200 where !model.canExport { try await Task.sleep(for: .milliseconds(25)) }
-    for attempt in 1...3 {
+    for attempt in 1...4 {
       try #require(model.canExport)
       model.export(png: true)
       for _ in 0..<200 where model.exporting { try await Task.sleep(for: .milliseconds(25)) }
       #expect(!model.exporting && writes == 0)
       #expect(attempts == attempt)
-      if attempt == 1 {
+      if attempt <= 2 {
         #expect(model.error != nil && model.canExport)
       } else {
         #expect(model.busy && !model.canExport && model.error == nil)
         model.webView(model.webView, didFinish: nil)
         #expect(model.canExport)
-        if attempt == 2 {
+        if attempt == 3 {
           _ = try await model.webView.evaluateJavaScript("document.body.style.height='600px'")
         }
       }

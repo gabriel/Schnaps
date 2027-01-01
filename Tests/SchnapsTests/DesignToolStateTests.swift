@@ -4,16 +4,41 @@ import Testing
 
 @testable import Schnaps
 
+@Test func savedScreenTemplatesDistinguishMatchingSizesAndRecoverOldLayouts() throws {
+  let tv = try #require(ScreenTemplate.presets.first { $0.name == "TV · 1080p" })
+  var marker = DesignMarker(tool: .screens, display: 42)
+  marker.applyScreenTemplate(tv)
+  marker.width -= 20
+  let data = try JSONEncoder().encode(marker)
+  let restored = try JSONDecoder().decode(DesignMarker.self, from: data)
+  #expect(restored.screenTemplate.id == tv.id)
+
+  // A pre-existing portrait template rotated to landscape has no stored device ID.
+  let tablet = try #require(ScreenTemplate.tablets.first)
+  var legacy = DesignMarker(tool: .screens, display: 42)
+  legacy.width = tablet.height
+  legacy.height = tablet.width
+  legacy.topInset = tablet.top
+  legacy.bottomInset = tablet.bottom
+  let decoded = try JSONDecoder().decode(DesignMarker.self, from: JSONEncoder().encode(legacy))
+  #expect(decoded.screenTemplateID == nil)
+  #expect(decoded.screenTemplate.id == tablet.id)
+}
+
 @Test func screenTemplateAppliesSizeAndInsetsWithoutMovingMarker() throws {
   let tablet = try #require(ScreenTemplate.tablets.first)
   var marker = DesignMarker(tool: .screens, display: 42)
   marker.applyScreenTemplate(.standardPhone)
   let position = marker.rect.origin
   marker.aspectRatio = 1
+  marker.leftInset = 40
+  marker.rightInset = 60
+  marker.keyboardHeight = 300
   marker.applyScreenTemplate(tablet)
   #expect(marker.rect == CGRect(origin: position, size: CGSize(width: tablet.width, height: tablet.height)))
   #expect(marker.topInset == tablet.top)
   #expect(marker.bottomInset == tablet.bottom)
+  #expect(marker.leftInset == 0 && marker.rightInset == 0 && marker.keyboardHeight == 0)
   #expect(marker.aspectRatio == 0)
 }
 

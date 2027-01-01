@@ -7,6 +7,25 @@ final class OverlayController: NSObject {
     private struct Pins {
         var areas: [CGRect]
         var distances: [DimensionSpan]
+
+        func distances(in bounds: CGRect) -> [DimensionSpan] {
+            // A display can keep its ID while changing resolution or orientation.
+            distances.compactMap { span in
+                var clipped = span
+                if span.isHorizontal {
+                    guard (bounds.minY...bounds.maxY).contains(span.start.y) else { return nil }
+                    clipped.start.x = max(bounds.minX, span.start.x)
+                    clipped.end.x = min(bounds.maxX, span.end.x)
+                    guard clipped.end.x > clipped.start.x else { return nil }
+                } else {
+                    guard (bounds.minX...bounds.maxX).contains(span.start.x) else { return nil }
+                    clipped.start.y = max(bounds.minY, span.start.y)
+                    clipped.end.y = min(bounds.maxY, span.end.y)
+                    guard clipped.end.y > clipped.start.y else { return nil }
+                }
+                return clipped
+            }
+        }
     }
 
     @MainActor
@@ -37,7 +56,7 @@ final class OverlayController: NSObject {
     private var pendingActivation: Task<Void, Never>?
     private var session: Session?
     private var pins: [MeasurementMode: [CGDirectDisplayID: Pins]] = [:]
-    private let captureScreens: @MainActor () async throws -> [CGDirectDisplayID: ScreenSnapshot]
+    private let captureScreens: ScreenSnapshot.Capture
     private let canCapture: @MainActor () -> Bool
     private let exportScreenshot: @MainActor (ScreenSnapshot, CGRect, Bool, Bool) throws -> Void
     var onActivationChanged: ((Bool) -> Void)?
@@ -46,7 +65,7 @@ final class OverlayController: NSObject {
     var isActive: Bool { session != nil }
 
     init(
-        captureScreens: @escaping @MainActor () async throws -> [CGDirectDisplayID: ScreenSnapshot] = ScreenSnapshot.capture,
+        captureScreens: @escaping ScreenSnapshot.Capture = ScreenSnapshot.sample,
         canCapture: @escaping @MainActor () -> Bool = {
             ScreenRecordingPermission.shared.refresh()
             return ScreenRecordingPermission.shared.granted
@@ -167,8 +186,10 @@ final class OverlayController: NSObject {
     private func focusWindows(in session: Session, activate: Bool) {
         for window in session.windows { window.acceptsMeasurementFocus = true }
         if activate { NSApp.activate(ignoringOtherApps: true) }
-        let target = session.windows.first { $0.isKeyWindow && $0.measurementView.selection != nil }
-            ?? session.windows.first { $0.frame.contains(NSEvent.mouseLocation) }
+        let target = session.windows.first {
+            $0.isKeyWindow && ($0.measurementView.selection != nil || $0.measurementView.heldDimensions != nil)
+        }
+            ?? session.windows.first { $0.frame.containsDesktopPoint(NSEvent.mouseLocation) }
             ?? session.windows.first
         target?.makeKeyAndOrderFront(nil)
     }
@@ -227,7 +248,7 @@ final class OverlayController: NSObject {
             let view = window.measurementView
             let saved = pins[session.mode]?[window.displayID]
             view.pinned = (saved?.areas ?? []).map { $0.intersection(view.bounds) }.filter { !$0.isNull && !$0.isEmpty }
-            view.pinnedDistances = saved?.distances ?? []
+            view.pinnedDistances = saved?.distances(in: view.bounds) ?? []
         }
     }
 
@@ -316,8 +337,8 @@ final class OverlayWindow: NSPanel {
     }
 
     func focusSelection() {
-        // A drag can finish before the frozen frame arrives. Let the nonactivating
-        // panel receive shortcuts now. Export already waits for the first frame.
+        // A click or drag can finish before the frozen frame arrives. Give its
+        // nonactivating panel the next keystroke while the measurement finishes.
         acceptsMeasurementFocus = true
         makeKey()
         makeFirstResponder(measurementView)

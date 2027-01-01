@@ -7,6 +7,7 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
   static let shared = ImagePreview()
   @Published var image: NSImage?
   @Published var error: String?
+  @Published private(set) var windowListError: String?
   enum Source { case clipboard, file, window }
   @Published private(set) var source = Source.clipboard {
     didSet { if source != oldValue { setLive(live) } }
@@ -24,7 +25,12 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
   private var file: URL?
   private var window: NSWindow?
   private var task: Task<Void, Never>?
-  private var fileDate: Date?
+  private struct FileVersion: Equatable {
+    let modified: Date?
+    let size: Int?
+    let identifier: NSObject?
+  }
+  private var fileVersion: FileVersion?
   private var generation = UUID()
   private var clipboardChangeCount: Int?
   private let dialogs: FileDialogs
@@ -72,7 +78,8 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
   }
   func openFile(_ url: URL) {
     file = url
-    fileDate = nil
+    fileVersion = nil
+    windowListError = nil
     source = .file
     readFile()
     setLive(true)
@@ -83,21 +90,24 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
     file.removeAllCachedResourceValues()
     guard
       let properties = try? file.resourceValues(forKeys: [
-        .fileSizeKey, .contentModificationDateKey,
+        .fileSizeKey, .contentModificationDateKey, .fileResourceIdentifierKey,
       ]), (properties.fileSize ?? 0) <= 64_000_000
     else {
       image = nil
-      fileDate = nil
+      fileVersion = nil
       error = "Choose an image or PDF up to 64 MB."
       return
     }
-    if fileDate != properties.contentModificationDate || image == nil {
+    let version = FileVersion(modified: properties.contentModificationDate, size: properties.fileSize,
+                              identifier: properties.fileResourceIdentifier as? NSObject)
+    if fileVersion != version || image == nil {
       image = NSImage(contentsOf: file)
-      fileDate = properties.contentModificationDate
+      fileVersion = version
     }
     if image == nil { error = "The image could not be opened." } else { error = nil }
   }
   func paste() {
+    windowListError = nil
     source = .clipboard
     refreshClipboard(force: true)
   }
@@ -107,8 +117,19 @@ final class ImagePreview: NSObject, ObservableObject, NSWindowDelegate {
     image = NSImage(pasteboard: pasteboard)
     if image == nil { error = "The clipboard does not contain an image." } else { error = nil }
   }
+  func refreshWindows(using tools: DesignTools) {
+    tools.refreshWindows { [weak self, weak tools] error in
+      guard let self, let tools else { return }
+      windowListError = error
+      if let id = windowID, !tools.availableWindows.contains(where: { $0.id == id }) {
+        windowID = nil
+        if error == nil { windowListError = PreviewError.windowClosed.localizedDescription }
+      }
+    }
+  }
   func previewWindow() {
     guard windowID != nil else { return }
+    windowListError = nil
     if source != .window { image = nil; error = nil }
     source = .window
     setLive(true)
@@ -210,7 +231,7 @@ struct ImagePreviewView: View {
         Button("Move", action: model.moveToDisplay)
       }
       HStack {
-        Button("Refresh Windows", action: tools.refreshWindows)
+        Button("Refresh Windows") { model.refreshWindows(using: tools) }
         Picker("Window", selection: $model.windowID) {
           Text("Choose Window").tag(UInt32?.none)
           ForEach(tools.availableWindows) { Text($0.title).tag(Optional($0.id)) }
@@ -219,6 +240,7 @@ struct ImagePreviewView: View {
           model.previewWindow()
         }.disabled(model.windowID == nil)
       }
+      if let error = model.windowListError { Text(error).font(.footnote).foregroundStyle(.red) }
       Divider()
       if let image = model.image {
         Image(nsImage: image).resizable().scaledToFit().frame(

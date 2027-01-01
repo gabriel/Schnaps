@@ -41,17 +41,30 @@ struct DesignMarker: Identifiable, Codable, Equatable {
   var color = "0A84FFFF"
   var attachedWindow: UInt32?
   var topInset = 0.0, bottomInset = 0.0, leftInset = 0.0, rightInset = 0.0, keyboardHeight = 0.0
+  private(set) var screenTemplateID: String?
   var aspectRatio = 0.0
   var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
   var end: CGPoint {
     DesignGeometry.endpoint(origin: CGPoint(x: x, y: y), length: width, degrees: angle)
   }
+  var screenTemplate: ScreenTemplate {
+    if let saved = ScreenTemplate.presets.first(where: { $0.id == screenTemplateID }) { return saved }
+    // Older layouts only stored the geometry. Several templates share a size.
+    let matches = ScreenTemplate.presets.filter {
+      ($0.width == width && $0.height == height) || ($0.width == height && $0.height == width)
+    }
+    return matches.first { $0.top == topInset && $0.bottom == bottomInset } ?? matches.first ?? .standardPhone
+  }
   mutating func applyScreenTemplate(_ template: ScreenTemplate) {
+    screenTemplateID = template.id
     aspectRatio = 0
     width = template.width
     height = template.height
     topInset = template.top
     bottomInset = template.bottom
+    leftInset = 0
+    rightInset = 0
+    keyboardHeight = 0
   }
   mutating func validate() {
     x = x.isFinite ? min(100000, max(-100000, x)) : 100
@@ -153,7 +166,7 @@ final class DesignTools: ObservableObject {
     didSet { if frozenLoupe != oldValue { redraw?() } }
   }
   @Published var vision: VisionSimulation = .normal { didSet { redraw?() } }
-  @Published var retinaPreview = false
+  @Published var retinaPreview = false { didSet { redraw?() } }
   @Published var swatches: [String] = [] {
     didSet { defaults.set(swatches, forKey: "designSwatches") }
   }
@@ -225,6 +238,15 @@ final class DesignTools: ObservableObject {
   func rehomeMissingDisplays() {
     let result = rehomed(markers)
     if result != markers { markers = result }
+    func onScreen(_ point: CGPoint) -> Bool {
+      NSScreen.screens.contains { $0.frame.containsDesktopPoint(point) }
+    }
+    if let frozenLoupe, !onScreen(frozenLoupe) {
+      self.frozenLoupe = nil
+      colorSample = nil
+    }
+    if let frozenCrosshair, !onScreen(frozenCrosshair) { self.frozenCrosshair = nil }
+    if let relativeOrigin, !onScreen(relativeOrigin) { self.relativeOrigin = nil }
   }
   private func rehomed(_ items: [DesignMarker]) -> [DesignMarker] {
     guard let main = NSScreen.main else { return items }
@@ -321,7 +343,7 @@ final class DesignTools: ObservableObject {
   }
   func add(_ kind: DesignTool, screen: NSScreen? = nil, screenTemplate: ScreenTemplate = .standardPhone) {
     let screen =
-      screen ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+      screen ?? NSScreen.screens.first(where: { $0.frame.containsDesktopPoint(NSEvent.mouseLocation) })
       ?? NSScreen.main
     guard let screen else { return }
     let display = Self.displayID(screen)
@@ -362,12 +384,17 @@ final class DesignTools: ObservableObject {
     visible = true
     editing = true
   }
-  func duplicate() {
+  func duplicate() { duplicate(forDrag: false) }
+  func duplicate(forDrag: Bool) {
     guard var marker = selected, markers.count < 100 else { return }
     if marker.tool == .ruler && markers.filter({ $0.tool == .ruler }).count >= 2 { return }
     marker.id = UUID()
-    marker.x += 20
-    marker.y += 20
+    if forDrag {
+      marker.attachedWindow = nil
+    } else {
+      marker.x += 20
+      marker.y += 20
+    }
     markers.append(marker)
     selectedID = marker.id
   }
@@ -410,10 +437,9 @@ final class DesignTools: ObservableObject {
     copyColorValue(colorValue)
   }
   func copyColorValue(_ value: String) {
-    pasteboard.clearContents()
-    if !pasteboard.setString(value, forType: .string) {
-      error = "The color could not be copied. Try again."
-    }
+    let failure = L("The color could not be copied. Try again.")
+    if !pasteboard.replaceText(value) { error = failure }
+    else if error == failure { error = nil }
   }
   private func performFileAction(_ action: () throws -> Void) {
     do {
@@ -538,8 +564,9 @@ final class DesignTools: ObservableObject {
       try data.write(to: imageFolder.appendingPathComponent(name), options: .atomic)
       update {
         $0.imageName = name
-        $0.width = Double(cg.width) / image.size.width > 1 ? image.size.width : Double(cg.width)
-        $0.height = image.size.height
+        // Use one scale for both axes, even when low DPI metadata makes the logical size larger.
+        $0.width = min(Double(cg.width), image.size.width)
+        $0.height = $0.width * Double(cg.height) / Double(cg.width)
       }
     } catch { self.error = error.localizedDescription }
   }
@@ -560,16 +587,24 @@ final class DesignTools: ObservableObject {
 final class DesignToolsController {
   let state: DesignTools
   private var permission: ScreenRecordingPermission { state.windowSystem.permission }
-  private let captureScreens: @MainActor () async throws -> [UInt32: ScreenSnapshot]
+  private let captureScreens: ScreenSnapshot.Capture
+  private let sampleScreens: ScreenSnapshot.Capture
   private let export: (ScreenSnapshot, CGRect, Bool) throws -> Void
   private let presentAlert: (NSAlert) -> NSApplication.ModalResponse
   private var screenObserver: NSObjectProtocol?
   private var windows: [DesignPanel] = []
   private var ticker: Timer?
   private var captureTask: Task<Void, Never>?
+  private var exportTask: Task<Void, Never>?
   private var snapshots: [UInt32: ScreenSnapshot] = [:]
   private var lastCapture = Date.distantPast
-  private var capturing = false
+  private var screenPreview: Bool {
+    state.visible && (state.vision != .normal || state.retinaPreview)
+      && state.markers.contains { $0.tool == .screens && $0.isVisible }
+  }
+  private var needsPixels: Bool {
+    state.loupe || screenPreview || (state.editing && NSEvent.modifierFlags.contains(.control))
+  }
   private var lastWindowUpdate = Date.distantPast
   private var previousApp: NSRunningApplication?
   private var dismissingTool = false
@@ -577,13 +612,15 @@ final class DesignToolsController {
   private var localMouseMonitor: Any?
   private var globalMouseMonitor: Any?
   init(state: DesignTools = .shared,
-       captureScreens: @escaping @MainActor () async throws -> [UInt32: ScreenSnapshot] = ScreenSnapshot.capture,
+       captureScreens: @escaping ScreenSnapshot.Capture = ScreenSnapshot.capture,
+       sampleScreens: @escaping ScreenSnapshot.Capture = ScreenSnapshot.sample,
        export: @escaping (ScreenSnapshot, CGRect, Bool) throws -> Void = { snapshot, region, copy in
          _ = try ScreenshotExport.export(snapshot: snapshot, region: region, copy: copy, togglePadding: false)
        },
        presentAlert: @escaping (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }) {
     self.state = state
     self.captureScreens = captureScreens
+    self.sampleScreens = sampleScreens
     self.export = export
     self.presentAlert = presentAlert
     let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseUp]
@@ -605,6 +642,8 @@ final class DesignToolsController {
     }
   }
   func stop() {
+    exportTask?.cancel()
+    exportTask = nil
     if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
     if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
     if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
@@ -643,7 +682,7 @@ final class DesignToolsController {
     }
     synchronize()
     if (tool == .loupe && state.loupe) || (tool == .crosshair && state.crosshair),
-      let window = windows.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) {
+      let window = windows.first(where: { $0.frame.containsDesktopPoint(NSEvent.mouseLocation) }) {
       previousApp = NSWorkspace.shared.frontmostApplication
       window.makeKey()
       window.makeFirstResponder(window.contentView)
@@ -705,7 +744,9 @@ final class DesignToolsController {
     }
   }
   private func rebuild() {
+    let hadFocus = windows.contains(where: { $0.isKeyWindow })
     state.endDragging()
+    discardSamples()
     for window in windows {
       window.orderOut(nil)
       window.close()
@@ -713,29 +754,39 @@ final class DesignToolsController {
     windows = []
     state.rehomeMissingDisplays()
     synchronize()
+    if hadFocus && (state.editing || state.loupe || state.crosshair) {
+      let point = state.frozenLoupe ?? state.frozenCrosshair ?? NSEvent.mouseLocation
+      let target = windows.first { $0.frame.containsDesktopPoint(point) } ?? windows.first
+      target?.makeKey()
+      target?.makeFirstResponder(target?.contentView)
+    }
+  }
+  private func discardSamples() {
+    captureTask?.cancel()
+    captureTask = nil
+    snapshots.removeAll()
+    for window in windows { (window.contentView as? DesignCanvas)?.clearVisionCache() }
   }
   private func synchronize() {
     let beganEditing = state.editing && !wasEditing
     wasEditing = state.editing
+    // A hidden panel won't draw again until shown, so release obsolete images here.
+    for window in windows { (window.contentView as? DesignCanvas)?.discardUnusedMockups() }
     guard state.isActive else {
       for window in windows {
         window.orderOut(nil)
-        if let canvas = window.contentView as? DesignCanvas {
-          canvas.cancelDragging()
-          canvas.clearVisionCache()
-        }
+        (window.contentView as? DesignCanvas)?.cancelDragging()
       }
       updateMouseInput()
       ticker?.invalidate()
       ticker = nil
-      captureTask?.cancel()
-      captureTask = nil
-      snapshots = [:]
+      discardSamples()
       state.colorSample = nil
       state.frozenLoupe = nil
       restorePreviousApplication()
       return
     }
+    if !needsPixels { discardSamples() }
     if windows.isEmpty {
       for screen in NSScreen.screens {
         let window = DesignPanel(
@@ -767,7 +818,7 @@ final class DesignToolsController {
     }
     updateMouseInput()
     if beganEditing,
-      let window = windows.first(where: { $0.frame.contains(NSEvent.mouseLocation) }),
+      let window = windows.first(where: { $0.frame.containsDesktopPoint(NSEvent.mouseLocation) }),
       !window.isKeyWindow
     {
       previousApp = NSWorkspace.shared.frontmostApplication
@@ -785,37 +836,34 @@ final class DesignToolsController {
   }
   private func tick() {
     if state.loupe && !state.editing && windows.contains(where: { $0.isKeyWindow }),
-      let target = windows.first(where: { $0.frame.contains(state.frozenLoupe ?? NSEvent.mouseLocation) }),
+      let target = windows.first(where: { $0.frame.containsDesktopPoint(state.frozenLoupe ?? NSEvent.mouseLocation) }),
       !target.isKeyWindow
     {
       target.makeKey()
       target.makeFirstResponder(target.contentView)
     }
-    let screenPreview =
-      state.visible && state.markers.contains { $0.tool == .screens && $0.isVisible }
-      && (state.vision != .normal || state.retinaPreview)
-    if state.crosshair || state.loupe || screenPreview {
+    if state.crosshair || state.loupe {
       for window in windows { window.contentView?.needsDisplay = true }
     }
     if Date().timeIntervalSince(lastWindowUpdate) > 0.5 {
       lastWindowUpdate = Date()
       followWindows()
     }
-    let needsPixels =
-      state.loupe || screenPreview
-      || (state.editing && NSEvent.modifierFlags.contains(.control))
-    guard needsPixels, !capturing, Date().timeIntervalSince(lastCapture) > 0.25,
-      permission.granted
-    else { return }
-    capturing = true
+    guard needsPixels, permission.granted else {
+      if captureTask != nil || !snapshots.isEmpty { discardSamples() }
+      return
+    }
+    guard captureTask == nil, exportTask == nil, Date().timeIntervalSince(lastCapture) > 0.25 else { return }
     lastCapture = Date()
-    captureTask = Task { [weak self] in
-      defer { self?.capturing = false }
+    captureTask = Task { [weak self, sampleScreens] in
+      defer { if !Task.isCancelled { self?.captureTask = nil } }
       do {
-        guard let captureScreens = self?.captureScreens else { return }
-        let frames = try await captureScreens()
-        guard !Task.isCancelled, let self, self.state.isActive else { return }
+        let frames = try await sampleScreens()
+        guard !Task.isCancelled, let self, self.needsPixels, self.permission.granted else { return }
         self.snapshots = frames
+        // A screenshot can be requested before the next timer tick. Mark the
+        // new sample ready to draw as soon as it replaces the previous frame.
+        for window in self.windows { window.contentView?.needsDisplay = true }
       } catch { /* A transient capture failure keeps the last frame. */  }
     }
   }
@@ -847,29 +895,42 @@ final class DesignToolsController {
     if result != state.markers { state.markers = result }
   }
   private func captureSelected(copy: Bool) {
-    guard let marker = state.selected else { return }
+    guard exportTask == nil, let marker = state.selected else { return }
     permission.refresh()
     guard permission.granted else {
       state.error = "Allow Screen Recording in Settings → Permissions to capture a marker."
       return
     }
     state.error = nil
-    let vision = state.vision
-    Task {
+    let vision = marker.tool == .screens ? state.vision : .normal
+    let canvas = windows.compactMap { $0.contentView as? DesignCanvas }
+      .first { DesignTools.displayID($0.display) == marker.display }
+    let region = canvas?.captureRegion(for: marker) ?? marker.rect
+    exportTask = Task {
+      defer { if !Task.isCancelled { exportTask = nil } }
       do {
+        // A regular screenshot already contains any effect drawn by the screen marker.
+        // Finish an in-flight sample before deciding whether the first frame needs a filter.
+        if vision != .normal { await captureTask?.value }
+        guard !Task.isCancelled else { return }
+        let previewVisible = vision != .normal && state.vision == vision && state.visible
+          && state.markers.contains(where: { $0.id == marker.id && $0.isVisible })
+          && snapshots[marker.display] != nil
+        if previewVisible { for window in windows { window.displayIfNeeded() } }
         let frames = try await captureScreens()
+        guard !Task.isCancelled else { return }
         guard var snapshot = frames[marker.display] else {
           throw ScreenshotExport.ExportError.noCapture
         }
-        if marker.tool == .screens, vision != .normal {
+        if vision != .normal && !previewVisible {
           let image = VisionRenderer.apply(snapshot.image, mode: vision)
           if let pixels = PixelBuffer(image: image) {
             snapshot = ScreenSnapshot(
               image: image, pixels: pixels, scaleX: snapshot.scaleX, scaleY: snapshot.scaleY)
           }
         }
-        try export(snapshot, marker.rect, copy)
-      } catch { state.error = error.localizedDescription }
+        try export(snapshot, region, copy)
+      } catch { if !Task.isCancelled { state.error = error.localizedDescription } }
     }
   }
 }

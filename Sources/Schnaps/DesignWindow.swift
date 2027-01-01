@@ -94,12 +94,17 @@ struct WindowSystem {
 
 extension DesignTools {
   func refreshWindows() {
+    refreshWindows { [weak self] in self?.error = $0 }
+  }
+
+  func refreshWindows(reportError: @escaping (String?) -> Void) {
     windowRefresh?.cancel()
+    windowRefresh = nil
     let system = windowSystem
     system.permission.refresh()
     guard system.permission.granted else {
       availableWindows = []
-      error = "Allow Screen Recording in Settings → Permissions to follow another window."
+      reportError("Allow Screen Recording in Settings → Permissions to list windows.")
       return
     }
     windowRefresh = Task { [weak self] in
@@ -107,11 +112,11 @@ extension DesignTools {
         let windows = try await system.shareable()
         guard !Task.isCancelled, let self else { return }
         availableWindows = windows.sorted { $0.title < $1.title }
-        error = nil
+        reportError(nil)
       } catch {
         guard !Task.isCancelled else { return }
         self?.availableWindows = []
-        self?.error = error.localizedDescription
+        reportError(error.localizedDescription)
       }
     }
   }

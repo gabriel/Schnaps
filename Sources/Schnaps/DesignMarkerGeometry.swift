@@ -11,9 +11,25 @@ extension CGRect {
   func displayPoint(from point: CGPoint) -> CGPoint {
     CGPoint(x: point.x - minX, y: maxY - point.y)
   }
+
+  // Canvases include their top row and exclude the bottom edge. Test in their flipped coordinates.
+  func containsDesktopPoint(_ point: CGPoint) -> Bool {
+    CGRect(origin: .zero, size: size).contains(displayPoint(from: point))
+  }
 }
 
 extension DesignMarker {
+  static let rulerHalfWidth = 18.0
+  static let caliperReach = 70.0
+
+  /// Rulers store their length and optional square extension, not an axis-aligned rectangle.
+  var rulerBounds: CGRect {
+    let reach = calipers ? Self.caliperReach : Self.rulerHalfWidth
+    let shape = CGRect(x: 0, y: -reach, width: width, height: reach + max(reach, square ? height : 0))
+    let transform = CGAffineTransform(translationX: x, y: y).rotated(by: angle * .pi / 180)
+    return shape.applying(transform).insetBy(dx: -1, dy: -1)
+  }
+
   /// Marker coordinates use the owning display's top-left, in logical points.
   func projected(from source: CGRect, to target: CGRect) -> DesignMarker {
     var result = self
@@ -34,9 +50,9 @@ extension DesignMarker {
     switch tool {
     case .ruler:
       let origin = source.desktopPoint(from: rect.origin)
-      destinationID = displays.first { $0.bounds.contains(origin) }?.id
+      destinationID = displays.first { $0.bounds.containsDesktopPoint(origin) }?.id
     case .guides:
-      destinationID = displays.first { $0.bounds.contains(pointer) }?.id
+      destinationID = displays.first { $0.bounds.containsDesktopPoint(pointer) }?.id
     default:
       let topLeft = source.desktopPoint(from: rect.origin)
       let desktopRect = CGRect(x: topLeft.x, y: topLeft.y - height, width: width, height: height)
@@ -62,8 +78,8 @@ extension DesignMarker {
       if DesignGeometry.distance(point, toSegmentFrom: start, to: end) < 24 { return true }
       if calipers {
         for endpoint in [start, end] {
-          let a = DesignGeometry.endpoint(origin: endpoint, length: 70, degrees: angle + 90)
-          let b = DesignGeometry.endpoint(origin: endpoint, length: 70, degrees: angle - 90)
+          let a = DesignGeometry.endpoint(origin: endpoint, length: Self.caliperReach, degrees: angle + 90)
+          let b = DesignGeometry.endpoint(origin: endpoint, length: Self.caliperReach, degrees: angle - 90)
           if DesignGeometry.distance(point, toSegmentFrom: a, to: b) < 10 { return true }
         }
       }

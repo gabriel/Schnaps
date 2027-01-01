@@ -4,6 +4,54 @@ import Testing
 @testable import Schnaps
 
 extension OverlayStartupTests {
+    private func drawCanvas(_ canvas: DesignCanvas) throws -> NSBitmapImageRep {
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 500, pixelsHigh: 420,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        canvas.draw(canvas.bounds)
+        return bitmap
+    }
+
+    @Test func onlyVisibleMockupsStayInTheCanvasCache() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let tools = DesignTools(defaults: defaults, imageFolder: folder)
+        let controller = DesignToolsController(state: tools, captureScreens: { [:] })
+        defer { controller.stop() }
+        let display = try #require(NSScreen.main)
+        tools.add(.overlay, screen: display)
+        let canvas = try #require(NSApp.windows.compactMap { $0.contentView as? DesignCanvas }
+            .first { $0.state === tools && $0.display == display })
+        let image = NSImage(cgImage: try testSnapshot().image, size: CGSize(width: 100, height: 100))
+        tools.attachImage(image)
+        let first = try #require(tools.selected?.imageName)
+        _ = try drawCanvas(canvas)
+        #expect(canvas.imageCache[first] != nil)
+        tools.duplicate()
+        tools.attachImage(image)
+        let second = try #require(tools.selected?.imageName)
+        _ = try drawCanvas(canvas)
+        #expect(Set(canvas.imageCache.keys) == [first, second])
+        tools.remove()
+        #expect(Set(canvas.imageCache.keys) == [first])
+        tools.hide()
+        #expect(canvas.imageCache.isEmpty)
+        tools.visible = true
+        _ = try drawCanvas(canvas)
+        #expect(Set(canvas.imageCache.keys) == [first])
+        tools.update { $0.imageName = nil }
+        #expect(canvas.imageCache.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent(first).path))
+    }
+
     @Test func canvasDrawsMarkersFiltersAndPinnedTools() async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -20,13 +68,7 @@ extension OverlayStartupTests {
         let snapshot = try testSnapshot()
         canvas.snapshot = { snapshot }
         func render() throws -> Data {
-            let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 500, pixelsHigh: 420,
-                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-            NSGraphicsContext.saveGraphicsState()
-            defer { NSGraphicsContext.restoreGraphicsState() }
-            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-            canvas.draw(frame)
+            let bitmap = try drawCanvas(canvas)
             return try #require(bitmap.representation(using: .png, properties: [:]))
         }
         let blank = try render()

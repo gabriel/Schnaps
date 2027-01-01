@@ -4,6 +4,29 @@ import Testing
 @testable import Schnaps
 
 extension OverlayStartupTests {
+    @Test func pinsRestoreOnlyTheirVisibleExtentAfterDisplaySizeChanges() throws {
+        _ = NSApplication.shared
+        let controller = OverlayController(captureScreens: { [:] }, canCapture: { false })
+        defer { controller.stop() }
+        controller.toggle(mode: .findDimensions)
+        let view = try #require(controller.windows.first?.measurementView)
+        let width = view.bounds.width, height = view.bounds.height
+        view.pinned = [CGRect(x: width - 20, y: height - 50, width: 80, height: 90)]
+        view.pinnedDistances = [
+            DimensionSpan(start: CGPoint(x: 10, y: 40), end: CGPoint(x: width + 50, y: 40)),
+            DimensionSpan(start: CGPoint(x: 70, y: 8), end: CGPoint(x: 70, y: height + 40)),
+            DimensionSpan(start: CGPoint(x: width + 10, y: 10), end: CGPoint(x: width + 20, y: 10)),
+            DimensionSpan(start: CGPoint(x: width + 15, y: 30), end: CGPoint(x: width + 15, y: 90)),
+        ]
+        controller.toggle(mode: .area)
+        controller.toggle(mode: .findDimensions)
+        #expect(view.pinned == [CGRect(x: width - 20, y: height - 50, width: 20, height: 50)])
+        #expect(view.pinnedDistances == [
+            DimensionSpan(start: CGPoint(x: 10, y: 40), end: CGPoint(x: width, y: 40)),
+            DimensionSpan(start: CGPoint(x: 70, y: 8), end: CGPoint(x: 70, y: height)),
+        ])
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: [true, false])
     func repeatedFindDimensionsToAreaCopyKeepsRulersWithTheirTool(freeze: Bool) async throws {
         _ = NSApplication.shared
@@ -215,6 +238,167 @@ extension OverlayStartupTests {
         for _ in 0..<100 where permission.requesting { try await Task.sleep(for: .milliseconds(5)) }
         #expect(permission.granted)
         #expect(overlay.isActive == !switchTools)
+    }
+
+    @Test(.enabled(if: TestSession.screenCapture), .timeLimit(.minutes(1)))
+    func liveSamplingSeesTheDesktopBehindMeasurementAndDesignCanvases() async throws {
+        _ = NSApplication.shared
+        try #require(CGPreflightScreenCaptureAccess())
+        let screen = try #require(NSScreen.screens.first)
+        let display = DesignTools.displayID(screen)
+        let defaults = UserDefaults.standard
+        let previousFreeze = defaults.object(forKey: PreferenceKey.freezeScreen)
+        defaults.set(false, forKey: PreferenceKey.freezeScreen)
+        defer { defaults.set(previousFreeze, forKey: PreferenceKey.freezeScreen) }
+
+        let panel = NSPanel(contentRect: CGRect(x: screen.frame.minX + 40, y: screen.frame.maxY - 260,
+            width: 240, height: 200), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.hasShadow = false
+        panel.animationBehavior = .none
+        // Switching away from a nonactivating design tool can reactivate another
+        // app. Keep the fixture above regular windows but below the panels under test.
+        panel.hidesOnDeactivate = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+        panel.backgroundColor = .green
+        panel.orderFrontRegardless()
+        defer { panel.close() }
+        // The horizontal run through this solid window must cross the vertical line at x = 150.
+        let point = CGPoint(x: 90, y: 150)
+        func rightEdge(_ snapshot: ScreenSnapshot?) -> CGFloat {
+            snapshot?.dimensions(at: point, tolerance: 12)?.horizontal.end.x ?? 0
+        }
+        func greenChannel(_ frame: ScreenSnapshot, at sample: CGPoint? = nil) -> UInt8 {
+            let x = Int((sample ?? point).x * frame.scaleX), y = Int((sample ?? point).y * frame.scaleY)
+            return frame.pixels.bytes[(y * frame.pixels.width + x) * 4 + 1]
+        }
+
+        let cleanDesktop = try await ScreenSnapshot.capture()
+        let reference = greenChannel(try #require(cleanDesktop[display]))
+        // The toolbar stays interactive above the canvas. Its old position must not
+        // appear in frozen pixels, live measurements or saved screenshots.
+        let palette = ToolOverlayController()
+        let frameKey = "NSWindow Frame SchnapsCompactToolPalette"
+        let savedFrame = defaults.object(forKey: frameKey)
+        let enabled = defaults.object(forKey: "showToolOverlay")
+        palette.setEnabled(true)
+        let toolbar = try #require(NSApp.windows.first { $0.delegate === palette })
+        defer {
+            palette.prepareToTerminate()
+            toolbar.close()
+            toolbar.setFrameAutosaveName("")
+            defaults.set(savedFrame, forKey: frameKey)
+            defaults.set(enabled, forKey: "showToolOverlay")
+        }
+        toolbar.setFrameOrigin(CGPoint(x: screen.frame.minX + 45, y: screen.frame.maxY - 171))
+        toolbar.displayIfNeeded()
+        let toolbarCapture = try await ScreenSnapshot.capture()
+        #expect(rightEdge(toolbarCapture[display]) > 240)
+        #expect(toolbar.isVisible)
+        var exported: UInt8?
+        let overlay = OverlayController(exportScreenshot: { frame, _, _, _ in exported = greenChannel(frame) })
+        overlay.onActivationChanged = { palette.measurementChanged($0) }
+        defer { overlay.stop() }
+        overlay.toggle(mode: .findDimensions)
+        let window = try #require(overlay.windows.first { $0.displayID == display })
+        let view = window.measurementView
+        view.initializePointer(at: screen.frame.desktopPoint(from: point))
+        for _ in 0..<100 where view.captureSnapshot == nil { try await Task.sleep(for: .milliseconds(30)) }
+        let first = try #require(view.captureSnapshot)
+        #expect(rightEdge(first) > 240)
+        view.pinnedDistances = [DimensionSpan(start: CGPoint(x: 150, y: 90), end: CGPoint(x: 150, y: 210))]
+        window.displayIfNeeded()
+        for _ in 0..<100 where view.captureSnapshot?.image === first.image {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(view.captureSnapshot?.image !== first.image)
+        #expect(rightEdge(view.captureSnapshot) > 240)
+        let live = try #require(view.captureSnapshot)
+        #expect(greenChannel(first) == reference)
+        #expect(greenChannel(live) == reference)
+        try drawArea(CGRect(x: 70, y: 90, width: 60, height: 80), in: window)
+        try sendKey("c", code: 8, to: window)
+        for _ in 0..<100 where overlay.isActive { try await Task.sleep(for: .milliseconds(30)) }
+        #expect(exported == reference)
+        try #require(!overlay.isActive)
+        palette.setEnabled(false)
+
+        let suite = UUID().uuidString
+        let isolated = try #require(UserDefaults(suiteName: suite))
+        defer { isolated.removePersistentDomain(forName: suite) }
+        let tools = DesignTools(defaults: isolated)
+        let controller = DesignToolsController(state: tools)
+        defer { controller.stop() }
+        tools.add(.guides, screen: screen)
+        tools.update { $0.vertical = true; $0.x = 150 }
+        let canvas = try #require(NSApp.windows.compactMap { $0.contentView as? DesignCanvas }
+            .first { $0.state === tools && $0.display == screen })
+        canvas.window?.displayIfNeeded()
+        let visible = try await ScreenSnapshot.capture()
+        #expect(rightEdge(visible[display]) < 160)
+        controller.activate(.loupe)
+        for _ in 0..<100 where canvas.snapshot?() == nil { try await Task.sleep(for: .milliseconds(30)) }
+        #expect(rightEdge(canvas.snapshot?()) > 240)
+
+        // The inspector's screenshot buttons are available while the popover overlaps the mark.
+        tools.hide()
+        palette.inspect()
+        let inspector = try #require(palette.inspectorWindow)
+        defer { palette.setEnabled(false) }
+        let center = CGPoint(x: inspector.frame.midX, y: inspector.frame.midY)
+        try #require(screen.frame.containsDesktopPoint(center))
+        panel.setFrame(inspector.frame, display: true)
+        panel.orderFrontRegardless()
+        let markerCapture = try await ScreenSnapshot.capture()
+        #expect(panel.isVisible && inspector.isVisible && toolbar.isVisible)
+        let frame = try #require(markerCapture[display])
+        #expect(greenChannel(frame, at: screen.frame.displayPoint(from: center)) == reference)
+    }
+
+    @Test(.enabled(if: TestSession.screenCapture), .timeLimit(.minutes(1)))
+    func screenMarkerExportMatchesVisibleVisionPreview() async throws {
+        _ = NSApplication.shared
+        try #require(CGPreflightScreenCaptureAccess())
+        let screen = try #require(NSScreen.screens.first)
+        let display = DesignTools.displayID(screen)
+        let panel = NSPanel(contentRect: CGRect(x: screen.frame.minX + 40, y: screen.frame.maxY - 270,
+            width: 250, height: 230), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .none
+        panel.hidesOnDeactivate = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+        panel.backgroundColor = .red
+        panel.orderFrontRegardless()
+        defer { panel.close() }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tools = DesignTools(defaults: defaults)
+        func rgb(_ frame: ScreenSnapshot) -> [UInt8] {
+            let x = Int(100 * frame.scaleX), y = Int(140 * frame.scaleY)
+            let index = (y * frame.pixels.width + x) * 4
+            return Array(frame.pixels.bytes[index..<index+3])
+        }
+        var exported: [UInt8]?
+        let controller = DesignToolsController(state: tools, export: { snapshot, _, _ in exported = rgb(snapshot) })
+        defer { controller.stop() }
+        tools.add(.screens, screen: screen)
+        tools.update {
+            $0.x = 60; $0.y = 60; $0.width = 200; $0.height = 180
+            $0.safeAreas = false; $0.marks = false; $0.topInset = 0; $0.bottomInset = 0
+        }
+        tools.vision = .protanopia
+        let canvas = try #require(NSApp.windows.compactMap { $0.contentView as? DesignCanvas }
+            .first { $0.state === tools && $0.display == screen })
+        for _ in 0..<100 where canvas.snapshot?() == nil { try await Task.sleep(for: .milliseconds(30)) }
+        let original = rgb(try #require(canvas.snapshot?()))
+        canvas.window?.displayIfNeeded()
+        let frames = try await ScreenSnapshot.capture()
+        let visible = rgb(try #require(frames[display]))
+        try #require(visible != original)
+        tools.capture?(true)
+        for _ in 0..<100 where exported == nil { try await Task.sleep(for: .milliseconds(30)) }
+        #expect(exported == visible)
     }
 
     @Test(.enabled(if: TestSession.screenCapture),

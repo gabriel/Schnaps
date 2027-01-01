@@ -168,33 +168,55 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
   private func capturePNG() async throws -> Data {
     let document = documentID
     let originalURL = webView.url
+    let viewportSize = webView.bounds.size
+    func checkPage() throws {
+      guard documentID == document, webView.url == originalURL, webView.bounds.size == viewportSize else {
+        throw TextCodecError.invalid("The page changed during capture. Try again after it finishes loading.")
+      }
+    }
     let setup = #"""
       const x=scrollX,y=scrollY;
-      const pageHeight=Math.max(document.documentElement.scrollHeight,document.body?.scrollHeight||0);
+      const page=document.scrollingElement||document.documentElement;
+      const pageHeight=page.scrollHeight;
       const records=[];
       for (const element of document.querySelectorAll('*')) {
         const style=getComputedStyle(element),position=style.position;
         if(position==='fixed'||position==='sticky') {
           const rect=element.getBoundingClientRect(),bottom=parseFloat(style.bottom);
           records.push({element,style:element.getAttribute('style'),position,rect,bottom,
+            width:style.width,height:style.height,
             bottomAnchored:position==='fixed'&&Number.isFinite(bottom)&&rect.top>innerHeight/2&&Math.abs(rect.bottom+bottom-innerHeight)<3});
         }
       }
-      globalThis.schnapsCapture={x,y,changes:records.map(item=>[item.element,item.style])};
+      const changes=new Map(records.map(item=>[item.element,item.style]));
+      globalThis.schnapsCapture={x,y,changes};
+      // Mandatory snap points can jump past the start of a tile, even with instant scrolling.
+      for(const element of [document.documentElement,document.body]) {
+        if(!element||getComputedStyle(element).scrollSnapType==='none') continue;
+        changes.set(element,element.getAttribute('style'));
+        element.style.setProperty('scroll-snap-type','none','important');
+      }
       for(const item of records) {
         const element=item.element;
         element.style.setProperty('position',item.position==='fixed'?'absolute':'relative','important');
-        if(item.position==='fixed') {
-          const parent=element.offsetParent,parentRect=parent?.getBoundingClientRect();
-          const baseX=parentRect?parentRect.left+scrollX+(parent.clientLeft||0):0;
-          const baseY=parentRect?parentRect.top+scrollY+(parent.clientTop||0):0;
-          const top=item.bottomAnchored?pageHeight-item.rect.height-item.bottom:item.rect.top;
-          for(const [property,value] of Object.entries({top:(top-baseY)+'px',left:(item.rect.left-baseX)+'px',right:'auto',bottom:'auto',width:item.rect.width+'px',height:item.rect.height+'px','box-sizing':'border-box'})) {
+        if(item.position==='sticky') {
+          element.style.setProperty('inset','auto','important');
+        } else {
+          // The original rect already includes margins and transforms. Measure the new
+          // origin with both intact, then move the box by the remaining difference.
+          for(const [property,value] of Object.entries({top:'0px',left:'0px',right:'auto',bottom:'auto',width:item.width,height:item.height})) {
             element.style.setProperty(property,value,'important');
           }
+          const origin=element.getBoundingClientRect();
+          const top=item.bottomAnchored?pageHeight-item.rect.height-item.bottom:item.rect.top;
+          element.style.setProperty('top',(top-origin.top-scrollY)+'px','important');
+          element.style.setProperty('left',(item.rect.left-origin.left-scrollX)+'px','important');
         }
       }
-      return {width:document.documentElement.clientWidth,height:Math.max(document.documentElement.scrollHeight,document.body?.scrollHeight||0),viewport:innerHeight};
+      const width=page.scrollWidth, height=page.scrollHeight;
+      const viewportWidth=page.clientWidth, viewportHeight=page.clientHeight;
+      const left=getComputedStyle(page).direction==='rtl'?viewportWidth-width:0;
+      return {width,height,viewportWidth,viewportHeight,left};
       """#
     let restore = #"""
       const saved=globalThis.schnapsCapture;
@@ -214,7 +236,9 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
       let geometry = try await captureScript(setup)
       let (width, height) = try Self.rasterSize(
         width: geometry["width"] ?? 0, height: geometry["height"] ?? 0)
-      guard let viewport = geometry["viewport"], viewport.isFinite, viewport > 0,
+      guard let viewportWidth = geometry["viewportWidth"], viewportWidth.isFinite, viewportWidth > 0,
+        let viewportHeight = geometry["viewportHeight"], viewportHeight.isFinite, viewportHeight > 0,
+        let left = geometry["left"], left.isFinite,
         let context = CGContext(
           data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
           space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -222,31 +246,33 @@ final class BrowserPreview: NSObject, ObservableObject, WKNavigationDelegate {
       else { throw ScreenshotExport.ExportError.encoding }
       context.setFillColor(NSColor.white.cgColor)
       context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-      var y = 0.0
-      while y < Double(height) {
-        guard documentID == document, webView.url == originalURL else {
-          throw TextCodecError.invalid(
-            "The page changed during capture. Try again after it finishes loading.")
+      for y in stride(from: 0.0, to: Double(height), by: viewportHeight) {
+        let tileHeight = min(viewportHeight, Double(height) - y)
+        for x in stride(from: 0.0, to: Double(width), by: viewportWidth) {
+          try checkPage()
+          let tileWidth = min(viewportWidth, Double(width) - x)
+          // WebKit clamps scrolling at the document edges. Crop the overlap from the last row/column.
+          let position = try await captureScript(
+            "scrollTo({left:x,top:y,behavior:'instant'});return {x:scrollX,y:scrollY};",
+            arguments: ["x": left + x, "y": y])
+          guard let scrollX = position["x"], let scrollY = position["y"] else {
+            throw ScreenshotExport.ExportError.encoding
+          }
+          let tile = CGRect(x: left + x - scrollX, y: y - scrollY, width: tileWidth, height: tileHeight)
+          guard CGRect(x: 0, y: 0, width: viewportWidth, height: viewportHeight).contains(tile) else {
+            throw TextCodecError.invalid("The page could not scroll to the requested area. Save it as a PDF instead.")
+          }
+          let config = WKSnapshotConfiguration()
+          config.rect = tile
+          config.snapshotWidth = NSNumber(value: tileWidth)
+          config.afterScreenUpdates = true
+          let image = try await snapshot(webView, config)
+          try checkPage()
+          guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            throw ScreenshotExport.ExportError.encoding
+          }
+          context.draw(cg, in: CGRect(x: x, y: Double(height) - y - tileHeight, width: tileWidth, height: tileHeight))
         }
-        // Animation frames can pause when the preview is covered. Scroll synchronously
-        // and let takeSnapshot wait for the screen update, even on smooth-scrolling pages.
-        let position = try await captureScript(
-          "scrollTo({left:0,top:y,behavior:'instant'});return {y:scrollY};",
-          arguments: ["y": y])
-        let offset = max(0, y - (position["y"] ?? y))
-        let part = min(viewport - offset, Double(height) - y)
-        guard part >= 1 else { throw ScreenshotExport.ExportError.encoding }
-        let config = WKSnapshotConfiguration()
-        config.rect = CGRect(x: 0, y: offset, width: Double(width), height: part)
-        config.snapshotWidth = NSNumber(value: width)
-        config.afterScreenUpdates = true
-        let image = try await snapshot(webView, config)
-        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-          throw ScreenshotExport.ExportError.encoding
-        }
-        context.draw(
-          cg, in: CGRect(x: 0, y: Double(height) - y - part, width: Double(width), height: part))
-        y += part
       }
       guard let image = context.makeImage(),
         let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
@@ -289,7 +315,7 @@ private struct BrowserPreviewView: View {
         Spacer()
         Button("Full-page PNG") { model.export(png: true) }.disabled(!model.canExport)
         Button("Full-page PDF") { model.export(png: false) }.disabled(!model.canExport)
-      }.padding([.horizontal, .bottom], 10)
+      }.disabled(model.exporting).padding([.horizontal, .bottom], 10)
       Divider()
       GeometryReader { geometry in
         ScrollView(.horizontal) {

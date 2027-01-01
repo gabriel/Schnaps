@@ -3,6 +3,81 @@ import Testing
 @testable import Schnaps
 
 extension OverlayStartupTests {
+    @Test(.enabled(if: TestSession.visibleWindows), .timeLimit(.minutes(1)))
+    func displayChangeReleasesMissingPointerPinsAndKeepsKeyboardFocus() async throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let permission = ScreenRecordingPermission(defaults: defaults, preflight: { true })
+        let tools = DesignTools(defaults: defaults, windowSystem: WindowSystem(permission: permission))
+        let controller = DesignToolsController(state: tools, sampleScreens: { [:] })
+        defer { controller.stop() }
+        controller.activate(.loupe)
+        controller.activate(.crosshair)
+        let prior = try #require(NSApp.windows.first { ($0.contentView as? DesignCanvas)?.state === tools && $0.isKeyWindow })
+        let screen = try #require(prior.screen)
+        let retained = screen.frame.desktopPoint(from: CGPoint(x: 30, y: 0))
+        let missing = CGPoint(x: NSScreen.screens.map(\.frame.maxX).max()! + 150, y: screen.frame.midY)
+        tools.frozenLoupe = missing
+        tools.frozenCrosshair = retained
+        tools.relativeOrigin = missing
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+        for _ in 0..<100 where prior.isVisible { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(!prior.isVisible)
+        #expect(tools.loupe && tools.frozenLoupe == nil)
+        #expect(tools.crosshair && tools.frozenCrosshair == retained)
+        #expect(tools.relativeOrigin == nil)
+        #expect(NSApp.windows.contains { ($0.contentView as? DesignCanvas)?.state === tools && $0.isKeyWindow })
+        tools.frozenCrosshair = missing
+        tools.frozenLoupe = retained
+        tools.relativeOrigin = retained
+        tools.rehomeMissingDisplays()
+        #expect(tools.frozenCrosshair == nil && tools.frozenLoupe == retained && tools.relativeOrigin == retained)
+    }
+
+    @Test(.enabled(if: TestSession.visibleWindows), .timeLimit(.minutes(1)))
+    func markerScreenshotsCoverRotatedRulersAndFullGuideLines() async throws {
+        _ = NSApplication.shared
+        let screen = try #require(NSScreen.screens.first)
+        let display = DesignTools.displayID(screen)
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let permission = ScreenRecordingPermission(defaults: defaults, preflight: { true })
+        let tools = DesignTools(defaults: defaults, windowSystem: WindowSystem(permission: permission))
+        let frame = try testSnapshot()
+        var regions = [CGRect]()
+        let controller = DesignToolsController(state: tools, captureScreens: { [display: frame] },
+            export: { _, region, _ in regions.append(region) })
+        defer { controller.stop() }
+
+        func capture() async throws -> CGRect {
+            let count = regions.count
+            tools.capture?(true)
+            for _ in 0..<100 where regions.count == count { try await Task.sleep(for: .milliseconds(5)) }
+            try #require(regions.count == count + 1)
+            return regions[count]
+        }
+        tools.add(.ruler, screen: screen)
+        tools.update {
+            $0.x = 150; $0.y = 100; $0.width = 100; $0.angle = 180
+            $0.calipers = true; $0.square = true; $0.height = 85
+        }
+        let ruler = try await capture()
+        #expect(ruler.contains(CGPoint(x: 50, y: 169)))
+        #expect(ruler.contains(CGPoint(x: 90, y: 15)))
+        tools.add(.guides, screen: screen)
+        tools.update { $0.x = 85; $0.y = 110 }
+        let horizontal = try await capture()
+        #expect(horizontal.contains(CGPoint(x: 0, y: 110)))
+        #expect(horizontal.contains(CGPoint(x: 199, y: 110)))
+        tools.update { $0.vertical = true }
+        let vertical = try await capture()
+        #expect(vertical.contains(CGPoint(x: 85, y: 0)))
+        #expect(vertical.contains(CGPoint(x: 85, y: 199)))
+    }
+
     @Test func refreshWindowsDiscardsLateResponsesAndRevokedAccess() async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -55,7 +130,7 @@ extension OverlayStartupTests {
                 allowed = true
             })
         let tools = DesignTools(defaults: defaults, windowSystem: WindowSystem(permission: permission))
-        let controller = DesignToolsController(state: tools, captureScreens: { [:] },
+        let controller = DesignToolsController(state: tools, sampleScreens: { [:] },
             presentAlert: { _ in .alertFirstButtonReturn })
         defer { controller.stop() }
         controller.activate(.loupe)
@@ -137,9 +212,8 @@ extension OverlayStartupTests {
             [55: .init(pid: 23, bounds: rect.offsetBy(dx: bounds.minX, dy: bounds.minY))]
         })
         let tools = DesignTools(defaults: defaults, windowSystem: system)
-        let controller = DesignToolsController(state: tools, captureScreens: {
-            return source.ready ? [display: fixture] : [:]
-        },
+        let capture: ScreenSnapshot.Capture = { source.ready ? [display: fixture] : [:] }
+        let controller = DesignToolsController(state: tools, captureScreens: capture, sampleScreens: capture,
             export: { snapshot, region, copy in
                 #expect(region == rect)
                 let filtered = snapshot.pixels.bytes != fixture.pixels.bytes

@@ -20,6 +20,152 @@ private func mouse(_ type: NSEvent.EventType, _ view: NSView, _ x: CGFloat, _ y:
 }
 
 extension OverlayStartupTests {
+    @Test func failedTextCopiesReportTheFailureAndAllowRetry() throws {
+        @MainActor final class Board: TextPasteboard {
+            var writable = false
+            var value: String?
+            func replaceText(_ text: String) -> Bool {
+                value = writable ? text : nil
+                return writable
+            }
+        }
+        let board = Board()
+        let failure = L("The text could not be copied. Try again.")
+        let view = MeasurementView(frame: CGRect(x: 0, y: 0, width: 500, height: 400),
+            scale: 1, snapshot: nil, mode: .area, pasteboard: board)
+        defer { view.retire() }
+        view.pinned = [CGRect(x: 50, y: 50, width: 80, height: 40)]
+        for distance in [false, true] {
+            if distance {
+                view.pinned = []
+                view.pinnedDistances = [DimensionSpan(start: .zero, end: CGPoint(x: 80, y: 0))]
+            }
+            board.writable = false
+            view.keyDown(with: try key(36))
+            #expect(board.value == nil && view.message == failure)
+            board.writable = true
+            view.keyDown(with: try key(36))
+            #expect(board.value?.contains("80") == true && view.message != failure)
+        }
+        let inspector = TextInspectorSession(pasteboard: board)
+        inspector.output = "manually edited"
+        board.writable = false
+        inspector.copyResult()
+        #expect(inspector.error == failure && inspector.output == "manually edited")
+        board.writable = true
+        inspector.copyResult()
+        #expect(inspector.error == nil && board.value == "manually edited")
+    }
+
+    @Test func editingAPinReplacesAnyHeldOrPendingReading() throws {
+        let frame = try testSnapshot()
+        let pin = CGRect(x: 270, y: 280, width: 60, height: 70)
+        for useUndo in [false, true] {
+            for waitForFrame in [false, true] {
+                let view = MeasurementView(frame: CGRect(x: 0, y: 0, width: 500, height: 500), scale: 1,
+                    snapshot: waitForFrame ? nil : frame, mode: .findDimensions)
+                view.pinned = [pin]
+                view.mouseDown(with: try mouse(.leftMouseDown, view, 90, 90))
+                view.mouseUp(with: try mouse(.leftMouseUp, view, 90, 90))
+                #expect((view.heldDimensions == nil) == waitForFrame)
+                if useUndo {
+                    view.keyDown(with: try key(6, "z", .command))
+                } else {
+                    view.mouseDown(with: try mouse(.leftMouseDown, view, pin.midX, pin.midY))
+                    view.mouseUp(with: try mouse(.leftMouseUp, view, pin.midX, pin.midY))
+                }
+                if waitForFrame { view.updateSnapshot(frame) }
+                #expect(view.selection == pin)
+                #expect(view.labelControls().map(\.target) == [.selection])
+                view.keyDown(with: try key(4, "h"))
+                #expect(view.pinnedDistances.isEmpty)
+            }
+        }
+    }
+
+    @Test func draggingAGuideByItsCaptionStopsAtCanvasEdges() throws {
+        let view = MeasurementView(frame: CGRect(x: 0, y: 0, width: 500, height: 500), scale: 1,
+            snapshot: nil, mode: .findDimensions)
+        view.mouseMoved(with: try mouse(.mouseMoved, view, 150, 150))
+        view.keyDown(with: try key(9, "v", .shift))
+        let label = try #require(view.labelControls().first { $0.target == .guide(0) }).label
+        view.mouseDown(with: try mouse(.leftMouseDown, view, label.midX, label.midY))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, view, 0, label.midY))
+        view.mouseUp(with: try mouse(.leftMouseUp, view, 0, label.midY))
+        let guide = try #require(view.labelControls().first { $0.target == .guide(0) })
+        #expect(guide.text.hasPrefix("x 0"))
+    }
+
+    @Test func commandsDuringFirstCaptureUseTheFinishedMeasurement() async throws {
+        _ = NSApplication.shared
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: PreferenceKey.snapDrawnAreas)
+        defer { defaults.set(previous, forKey: PreferenceKey.snapDrawnAreas) }
+        MeasurementPreferences.snapDrawnAreas = true
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let rect = CGRect(x: 0, y: 0, width: 200, height: 200)
+        let panel = NSPanel(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        let frame = try testSnapshot()
+        var captured: [CGRect] = []
+        func start() -> MeasurementView {
+            let view = MeasurementView(frame: rect, scale: 1, snapshot: nil, mode: .findDimensions, pasteboard: board)
+            panel.contentView = view
+            view.isPresentationSuppressed = true
+            view.onCapture = { region, _, _ in captured.append(region) }
+            return view
+        }
+        func draw(_ view: MeasurementView, flags: NSEvent.ModifierFlags = []) throws {
+            view.mouseDown(with: try mouse(.leftMouseDown, view, 20, 20, flags))
+            view.mouseDragged(with: try mouse(.leftMouseDragged, view, 180, 180, flags))
+            view.mouseUp(with: try mouse(.leftMouseUp, view, 180, 180, flags))
+        }
+        let area = start()
+        try draw(area)
+        area.keyDown(with: try key(36))
+        area.keyDown(with: try key(8, "c"))
+        area.keyDown(with: try key(49, " "))
+        #expect(captured.isEmpty && area.pinned.isEmpty && board.string(forType: .string) == nil)
+        area.updateSnapshot(frame)
+        area.isPresentationSuppressed = false
+        #expect(await area.areaDetection.completionForCurrent().value)
+        let snapped = CGRect(x: 50, y: 50, width: 100, height: 100)
+        #expect(area.pinned == [snapped])
+        #expect(captured == [snapped])
+        var presentation = MeasurementPreferences.presentation
+        presentation.unit = .points
+        #expect(board.string(forType: .string) == presentation.clipboard(snapped, scale: 1))
+
+        let click = start()
+        click.mouseDown(with: try mouse(.leftMouseDown, click, 90, 90))
+        click.mouseUp(with: try mouse(.leftMouseUp, click, 90, 90))
+        click.keyDown(with: try key(4, "h"))
+        click.keyDown(with: try key(35, "p"))
+        click.updateSnapshot(frame)
+        click.isPresentationSuppressed = false
+        #expect(click.pinnedDistances == [try #require(click.heldDimensions).horizontal])
+        #expect(captured == [snapped, snapped])
+
+        let cancelled = start()
+        try draw(cancelled)
+        cancelled.keyDown(with: try key(49, " "))
+        cancelled.keyDown(with: try key(51))
+        try draw(cancelled, flags: .option)
+        cancelled.updateSnapshot(frame)
+        cancelled.isPresentationSuppressed = false
+        let raw = CGRect(x: 20, y: 20, width: 160, height: 160)
+        #expect(cancelled.selection == raw && cancelled.pinned.isEmpty)
+
+        let unavailable = start()
+        try draw(unavailable)
+        unavailable.keyDown(with: try key(49, " "))
+        unavailable.updateSnapshot(nil)
+        unavailable.isPresentationSuppressed = false
+        #expect(unavailable.pinned == [raw])
+    }
+
     @Test func measurementKeyboardUsesLogicalCSSAndPhysicalPixelSteps() throws {
         _ = NSApplication.shared
         let board = NSPasteboard.withUniqueName()
@@ -189,6 +335,85 @@ extension OverlayStartupTests {
 }
 
 extension OverlayStartupTests {
+    @Test func rulerCaptionUsesTheSameScaleForLengthAndComponents() throws {
+        let screen = try #require(NSScreen.main)
+        let defaults = UserDefaults.standard
+        let previousUnit = defaults.object(forKey: PreferenceKey.unit)
+        defer { defaults.set(previousUnit, forKey: PreferenceKey.unit) }
+        let canvas = DesignCanvas(frame: CGRect(origin: .zero, size: screen.frame.size),
+                                  screen: screen, state: .shared)
+        var marker = DesignMarker(tool: .ruler, display: DesignTools.displayID(screen), width: 320, scale: 4)
+        defaults.set("pt", forKey: PreferenceKey.unit)
+        #expect(canvas.markerCaption(marker)?.0 == "80.0 pt · 0.0° · Δ 80.0, 0.0")
+        marker.angle = 90
+        defaults.set("px", forKey: PreferenceKey.unit)
+        let length = String(format: "%.1f", 80 * screen.backingScaleFactor)
+        #expect(canvas.markerCaption(marker)?.0 == "\(length) px · 90.0° · Δ 0.0, \(length)")
+    }
+
+    @Test(arguments: [false, true])
+    func optionDragDuplicatesAtPointerWithoutMovingOriginal(linked: Bool) throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let screen = try #require(NSScreen.main)
+        let tools = DesignTools(defaults: defaults)
+        let rect = CGRect(x: 0, y: 0, width: 700, height: 500)
+        let view = DesignCanvas(frame: rect, screen: screen, state: tools)
+        let panel = NSPanel(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = view
+        defer { panel.close() }
+        tools.add(.frames, screen: screen)
+        tools.linked = linked
+        let original = try #require(tools.selected)
+        let x = original.rect.midX, y = original.rect.midY
+        view.mouseDown(with: try mouse(.leftMouseDown, view, x, y, .option))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, view, x + 65, y - 20, .option))
+        view.mouseUp(with: try mouse(.leftMouseUp, view, x + 65, y - 20))
+        #expect(tools.markers.count == 2)
+        #expect(tools.markers.first == original)
+        #expect(tools.selected?.rect == original.rect.offsetBy(dx: 65, dy: -20))
+        #expect(DesignTools(defaults: defaults).markers == tools.markers)
+        tools.duplicate()
+        #expect(tools.selected?.rect == original.rect.offsetBy(dx: 85, dy: 0))
+    }
+
+    @Test func resizeKeepsTheGrabOffsetAndSnapsToTheNearestEdge() throws {
+        let screen = try #require(NSScreen.main)
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tools = DesignTools(defaults: defaults)
+        let view = DesignCanvas(frame: CGRect(x: 0, y: 0, width: 500, height: 400), screen: screen, state: tools)
+        let panel = NSPanel(contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = view
+        defer { panel.close() }
+        func drag(_ start: CGPoint, _ end: CGPoint, flags: NSEvent.ModifierFlags = []) throws {
+            view.mouseDown(with: try mouse(.leftMouseDown, view, start.x, start.y, flags))
+            view.mouseDragged(with: try mouse(.leftMouseDragged, view, end.x, end.y, flags))
+            view.mouseUp(with: try mouse(.leftMouseUp, view, end.x, end.y, flags))
+        }
+        tools.add(.ruler, screen: screen)
+        tools.update { $0.x = 50; $0.y = 50; $0.width = 240 }
+        try drag(CGPoint(x: 286, y: 46), CGPoint(x: 326, y: 46))
+        #expect(tools.selected?.width == 280 && tools.selected?.angle == 0)
+        tools.removeAllMarkers()
+        tools.add(.frames, screen: screen)
+        tools.update { $0.x = 50; $0.y = 50; $0.width = 240; $0.height = 160 }
+        try drag(CGPoint(x: 287, y: 206), CGPoint(x: 327, y: 206))
+        #expect(tools.selected?.rect.size == CGSize(width: 280, height: 160))
+
+        // Both edges of this five-point run are within the snap radius.
+        let frame = try testSnapshot(scale: 20)
+        view.snapshot = { frame }
+        tools.update { $0.x = 0; $0.y = 0; $0.width = 100; $0.height = 100 }
+        try drag(CGPoint(x: 100, y: 100), CGPoint(x: 3, y: 7), flags: .control)
+        #expect(tools.selected?.rect.size == CGSize(width: 2.5, height: 7.5))
+    }
+
     @Test func linkedDragRespectsChangesMadeDuringTheDrag() throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString

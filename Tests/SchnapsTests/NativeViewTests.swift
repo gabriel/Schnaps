@@ -213,9 +213,13 @@ extension OverlayStartupTests {
         }
         let saved = setting(PreferenceKey.screenshotPadding)
         let manual = setting(PreferenceKey.manualScreenshotPadding)
-        saved.wrappedValue = 27
+        let field = SettingsView.paddingAmount(value: saved, manual: manual)
+        field.wrappedValue = 27
         let automatic = SettingsView.automaticPadding(value: saved, manual: manual)
         automatic.wrappedValue = true
+        // SwiftUI commits the focused field again as the toggle disables it.
+        field.wrappedValue = 27
+        #expect(automatic.wrappedValue && field.wrappedValue == 27)
         automatic.wrappedValue = true
         #expect(automatic.wrappedValue && saved.wrappedValue == 101)
         let reopened = SettingsView.automaticPadding(value: setting(PreferenceKey.screenshotPadding),
