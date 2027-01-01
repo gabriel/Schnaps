@@ -189,6 +189,85 @@ extension OverlayStartupTests {
 }
 
 extension OverlayStartupTests {
+    @Test func rulerCaptionUsesTheSameScaleForLengthAndComponents() throws {
+        let screen = try #require(NSScreen.main)
+        let defaults = UserDefaults.standard
+        let previousUnit = defaults.object(forKey: PreferenceKey.unit)
+        defer { defaults.set(previousUnit, forKey: PreferenceKey.unit) }
+        let canvas = DesignCanvas(frame: CGRect(origin: .zero, size: screen.frame.size),
+                                  screen: screen, state: .shared)
+        var marker = DesignMarker(tool: .ruler, display: DesignTools.displayID(screen), width: 320, scale: 4)
+        defaults.set("pt", forKey: PreferenceKey.unit)
+        #expect(canvas.markerCaption(marker)?.0 == "80.0 pt · 0.0° · Δ 80.0, 0.0")
+        marker.angle = 90
+        defaults.set("px", forKey: PreferenceKey.unit)
+        let length = String(format: "%.1f", 80 * screen.backingScaleFactor)
+        #expect(canvas.markerCaption(marker)?.0 == "\(length) px · 90.0° · Δ 0.0, \(length)")
+    }
+
+    @Test(arguments: [false, true])
+    func optionDragDuplicatesAtPointerWithoutMovingOriginal(linked: Bool) throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let screen = try #require(NSScreen.main)
+        let tools = DesignTools(defaults: defaults)
+        let rect = CGRect(x: 0, y: 0, width: 700, height: 500)
+        let view = DesignCanvas(frame: rect, screen: screen, state: tools)
+        let panel = NSPanel(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = view
+        defer { panel.close() }
+        tools.add(.frames, screen: screen)
+        tools.linked = linked
+        let original = try #require(tools.selected)
+        let x = original.rect.midX, y = original.rect.midY
+        view.mouseDown(with: try mouse(.leftMouseDown, view, x, y, .option))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, view, x + 65, y - 20, .option))
+        view.mouseUp(with: try mouse(.leftMouseUp, view, x + 65, y - 20))
+        #expect(tools.markers.count == 2)
+        #expect(tools.markers.first == original)
+        #expect(tools.selected?.rect == original.rect.offsetBy(dx: 65, dy: -20))
+        #expect(DesignTools(defaults: defaults).markers == tools.markers)
+        tools.duplicate()
+        #expect(tools.selected?.rect == original.rect.offsetBy(dx: 85, dy: 0))
+    }
+
+    @Test func resizeKeepsTheGrabOffsetAndSnapsToTheNearestEdge() throws {
+        let screen = try #require(NSScreen.main)
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tools = DesignTools(defaults: defaults)
+        let view = DesignCanvas(frame: CGRect(x: 0, y: 0, width: 500, height: 400), screen: screen, state: tools)
+        let panel = NSPanel(contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = view
+        defer { panel.close() }
+        func drag(_ start: CGPoint, _ end: CGPoint, flags: NSEvent.ModifierFlags = []) throws {
+            view.mouseDown(with: try mouse(.leftMouseDown, view, start.x, start.y, flags))
+            view.mouseDragged(with: try mouse(.leftMouseDragged, view, end.x, end.y, flags))
+            view.mouseUp(with: try mouse(.leftMouseUp, view, end.x, end.y, flags))
+        }
+        tools.add(.ruler, screen: screen)
+        tools.update { $0.x = 50; $0.y = 50; $0.width = 240 }
+        try drag(CGPoint(x: 286, y: 46), CGPoint(x: 326, y: 46))
+        #expect(tools.selected?.width == 280 && tools.selected?.angle == 0)
+        tools.removeAllMarkers()
+        tools.add(.frames, screen: screen)
+        tools.update { $0.x = 50; $0.y = 50; $0.width = 240; $0.height = 160 }
+        try drag(CGPoint(x: 287, y: 206), CGPoint(x: 327, y: 206))
+        #expect(tools.selected?.rect.size == CGSize(width: 280, height: 160))
+
+        // Both edges of this five-point run are within the snap radius.
+        let frame = try testSnapshot(scale: 20)
+        view.snapshot = { frame }
+        tools.update { $0.x = 0; $0.y = 0; $0.width = 100; $0.height = 100 }
+        try drag(CGPoint(x: 100, y: 100), CGPoint(x: 3, y: 7), flags: .control)
+        #expect(tools.selected?.rect.size == CGSize(width: 2.5, height: 7.5))
+    }
+
     @Test func linkedDragRespectsChangesMadeDuringTheDrag() throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString

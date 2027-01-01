@@ -362,12 +362,17 @@ final class DesignTools: ObservableObject {
     visible = true
     editing = true
   }
-  func duplicate() {
+  func duplicate() { duplicate(forDrag: false) }
+  func duplicate(forDrag: Bool) {
     guard var marker = selected, markers.count < 100 else { return }
     if marker.tool == .ruler && markers.filter({ $0.tool == .ruler }).count >= 2 { return }
     marker.id = UUID()
-    marker.x += 20
-    marker.y += 20
+    if forDrag {
+      marker.attachedWindow = nil
+    } else {
+      marker.x += 20
+      marker.y += 20
+    }
     markers.append(marker)
     selectedID = marker.id
   }

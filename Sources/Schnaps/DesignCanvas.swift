@@ -161,7 +161,12 @@ final class DesignCanvas: NSView {
     CTLineDraw(caption.line, context)
     context.restoreGState()
   }
-  private func markerCaption(_ marker: DesignMarker) -> (String, CGPoint)? {
+  private func rulerUnits(for marker: DesignMarker) -> (perPoint: CGFloat, label: String) {
+    let pixels = UserDefaults.standard.string(forKey: PreferenceKey.unit) == "px"
+    let screen = NSScreen.screens.first { DesignTools.displayID($0) == marker.display } ?? display
+    return ((pixels ? screen.backingScaleFactor : 1) / marker.scale, pixels ? "px" : "pt")
+  }
+  func markerCaption(_ marker: DesignMarker) -> (String, CGPoint)? {
     if marker.tool != .ruler, marker.display != displayID { return nil }
     if marker.tool == .guides {
       return ("\(marker.vertical ? "x" : "y") \(number(marker.vertical ? marker.x : marker.y)) pt",
@@ -181,10 +186,10 @@ final class DesignCanvas: NSView {
       return (dimensions, CGPoint(x: marker.x, y: marker.y - 24))
     }
     guard bounds.contains(CGPoint(x: marker.x, y: marker.y)) else { return nil }
-    let pixels = UserDefaults.standard.string(forKey: PreferenceKey.unit) == "px"
-    let screen = NSScreen.screens.first { DesignTools.displayID($0) == marker.display } ?? display
-    let units = marker.width * (pixels ? screen.backingScaleFactor : 1) / marker.scale
-    return ("\(number(units)) \(pixels ? "px" : "pt") · \(number(marker.angle))° · Δ \(number(marker.end.x-marker.x)), \(number(marker.end.y-marker.y))",
+    let units = rulerUnits(for: marker)
+    let length = marker.width * units.perPoint
+    let delta = DesignGeometry.endpoint(origin: .zero, length: length, degrees: marker.angle)
+    return ("\(number(length)) \(units.label) · \(number(marker.angle))° · Δ \(number(delta.x)), \(number(delta.y))",
       CGPoint(x: marker.x, y: marker.y + 22))
   }
   private func controlFrame(for marker: DesignMarker, avoiding controls: [CGRect]) -> (group: CGRect, label: CGRect)? {
@@ -257,7 +262,7 @@ final class DesignCanvas: NSView {
     guard let button = removeButtonRect(for: marker) else { return }
     OverlayCloseButton.draw(in: button)
   }
-  private func number(_ value: Double) -> String { String(format: "%.1f", value) }
+  private func number(_ value: Double) -> String { String(format: "%.1f", abs(value) < 0.05 ? 0 : value) }
   private func drawImage(_ image: NSImage, in rect: CGRect, opacity: Double = 1) {
     image.draw(
       in: rect, from: .zero, operation: .sourceOver, fraction: opacity, respectFlipped: true,
@@ -419,13 +424,11 @@ final class DesignCanvas: NSView {
     color.withAlphaComponent(0.10).setFill()
     NSBezierPath(rect: CGRect(x: 0, y: -18, width: marker.width, height: 36)).fill()
     line(.zero, CGPoint(x: marker.width, y: 0), color: color)
-    let pixels = UserDefaults.standard.string(forKey: PreferenceKey.unit) == "px"
-    let sourceDisplay = NSScreen.screens.first { DesignTools.displayID($0) == marker.display } ?? display
-    let unit = pixels ? sourceDisplay.backingScaleFactor : 1
-    let units = marker.width * unit / marker.scale
+    let unit = rulerUnits(for: marker).perPoint
+    let units = marker.width * unit
     let interval = max(1, pow(10, floor(log10(max(1, units / 30)))))
     for value in stride(from: 0.0, through: units, by: interval) {
-      let x = value * marker.scale / unit
+      let x = value / unit
       let major = Int((value / interval).rounded()) % 5 == 0
       line(CGPoint(x: x, y: major ? -12 : -6), CGPoint(x: x, y: major ? 12 : 6), color: color)
     }
@@ -628,20 +631,23 @@ final class DesignCanvas: NSView {
     window?.makeFirstResponder(self)
     state.beginDragging()
     state.selectMarker(selected.id)
-    if event.modifierFlags.contains(.option) {
-      state.duplicate()
+    let duplicating = event.modifierFlags.contains(.option)
+    if duplicating {
+      state.duplicate(forDrag: true)
       guard state.selectedID != selected.id else { state.endDragging(); return }
     }
     guard let saved = state.selected else { state.endDragging(); return }
     let marker = saved.display == displayID ? saved : displayedMarkers.first { $0.id == saved.id } ?? saved
     original = marker
-    originals = Dictionary(state.markers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    // Move only the copy, even if matching markers are linked. Keep the grab point under the cursor.
+    originals = duplicating ? [saved.id: saved]
+      : Dictionary(state.markers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     dragStart = point
     draggingEnd =
-      marker.tool == .ruler && !markerLabelRects(for: marker).contains(where: { $0.contains(point) })
+      !duplicating && marker.tool == .ruler && !markerLabelRects(for: marker).contains(where: { $0.contains(point) })
       && hypot(point.x - marker.end.x, point.y - marker.end.y) < 24
     resizing =
-      marker.tool != .ruler && marker.tool != .guides
+      !duplicating && marker.tool != .ruler && marker.tool != .guides
       && !markerLabelRects(for: marker).contains(where: { $0.contains(point) })
       && hypot(point.x - marker.rect.maxX, point.y - marker.rect.maxY) < 20
     inputChanged?()
@@ -676,17 +682,22 @@ final class DesignCanvas: NSView {
       inputChanged?()
       return
     }
+    if draggingEnd || resizing {
+      let handle = draggingEnd ? marker.end : CGPoint(x: marker.rect.maxX, y: marker.rect.maxY)
+      point.x += handle.x - start.x
+      point.y += handle.y - start.y
+    }
     if event.modifierFlags.contains(.control), let frame = snapshot?(),
       let edges = frame.dimensions(
         at: point,
         tolerance: MeasurementPreferences.threshold(MeasurementPreferences.selectedTolerance))
     {
-      for x in [edges.horizontal.start.x, edges.horizontal.end.x] where abs(x - point.x) < 10 {
-        point.x = x
+      func snap(_ value: CGFloat, between lower: CGFloat, and upper: CGFloat) -> CGFloat {
+        let nearest = abs(value - lower) <= abs(value - upper) ? lower : upper
+        return abs(value - nearest) < 10 ? nearest : value
       }
-      for y in [edges.vertical.start.y, edges.vertical.end.y] where abs(y - point.y) < 10 {
-        point.y = y
-      }
+      point.x = snap(point.x, between: edges.horizontal.start.x, and: edges.horizontal.end.x)
+      point.y = snap(point.y, between: edges.vertical.start.y, and: edges.vertical.end.y)
     }
     let dx = point.x - start.x
     let dy = point.y - start.y
