@@ -430,11 +430,8 @@ struct TextInspectorView: View {
       }
     }
   }
-  private var metrics: String {
-    let text =
-      session.input.isEmpty
-      ? "Ag"
-      : String(session.input.split(separator: "\n", omittingEmptySubsequences: false).first ?? "")
+  var metrics: String {
+    let text = session.input.isEmpty ? "Ag" : String(session.input.prefix { !$0.isNewline })
     let line = CTLineCreateWithAttributedString(
       NSAttributedString(string: text, attributes: [.font: font]))
     var ascent: CGFloat = 0

@@ -83,6 +83,17 @@ extension TextInspectorSession {
   #expect(session.output == edited)
 }
 
+@MainActor @Test func glyphMetricsStopAtTheFirstLineAcrossLineEndings() {
+  let session = TextInspectorSession()
+  let view = TextInspectorView(session: session, pane: .glyphs)
+  session.input = "Hey"
+  let singleLine = view.metrics
+  for separator in ["\n", "\r\n", "\r", "\u{2028}", "\u{2029}"] {
+    session.input = "Hey" + separator + "a much longer second line"
+    #expect(view.metrics == singleLine)
+  }
+}
+
 @Test func fullCharacterPaletteOnlyStoresFontsForSavedCharacters() {
   var favorites = [String]()
   var fonts = ["unused": "Helvetica"]
