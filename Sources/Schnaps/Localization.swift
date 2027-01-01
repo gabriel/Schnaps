@@ -1,13 +1,14 @@
 import Foundation
 
 /// Small app-owned catalog; language changes apply without changing macOS preferences.
-func L(_ key: String) -> String {
+func L(_ key: String, compact: Bool = false) -> String {
     let chosen = UserDefaults.standard.string(forKey: PreferenceKey.language) ?? "system"
     let language = chosen == "system" ? Locale.preferredLanguages.first ?? "en" : chosen
     let code = language.hasPrefix("zh") ? "zh-Hans" : String(language.prefix(2))
-    guard let index = ["zh-Hans", "es", "fr", "it", "ja", "ru"].firstIndex(of: code),
-        let values = SchnapsTranslations.values[key], values.indices.contains(index)
-    else { return key }
+    guard let index = ["zh-Hans", "es", "fr", "it", "ja", "ru"].firstIndex(of: code) else { return key }
+    // Only the fixed-width status button uses the shorter variants.
+    let short = compact ? SchnapsTranslations.values["menu.\(key)"] : nil
+    guard let values = short ?? SchnapsTranslations.values[key] else { return key }
     return values[index]
 }
 private enum SchnapsTranslations {
@@ -34,6 +35,12 @@ private enum SchnapsTranslations {
         Tools|工具|Herramientas|Outils|Strumenti|ツール|Инструменты
         Find Dimensions|查找尺寸|Buscar dimensiones|Trouver les dimensions|Trova dimensioni|寸法を検出|Найти размеры
         Measure Area|测量区域|Medir área|Mesurer une zone|Misura area|領域を測定|Измерить область
+        menu.Find Dimensions|查找尺寸|Dimensiones|Dimensions|Trova dimensioni|寸法を検出|Найти размеры
+        menu.Measure Area|测量区域|Medir área|Mesurer une zone|Misura area|領域を測定|Площадь
+        menu.Screen points|屏幕点|Puntos|Points de l’écran|Punti schermo|画面のポイント|Пункты экрана
+        menu.Display pixels|屏幕像素|Píxeles|Pixels de l’écran|Pixel|画面のピクセル|Пиксели экрана
+        menu.Area snap on|区域吸附已开启|Con ajuste|Avec alignement|Aggancio attivo|スナップオン|Привязка вкл.
+        menu.Area snap off|区域吸附已关闭|Sin ajuste|Sans alignement|Aggancio spento|スナップオフ|Привязка выкл.
         Language|语言|Idioma|Langue|Lingua|言語|Язык
         System Default|系统默认|Predeterminado del sistema|Valeur du système|Predefinito di sistema|システム設定|Как в системе
         Activation|启动|Activación|Activation|Attivazione|起動|Запуск
@@ -123,6 +130,12 @@ private enum SchnapsTranslations {
         Not allowed|未允许|No permitido|Non autorisé|Non consentito|未許可|Не разрешён
         Settings…|设置…|Ajustes…|Réglages…|Impostazioni…|設定…|Настройки…
         Start Measuring|开始测量|Empezar a medir|Commencer la mesure|Inizia a misurare|測定を開始|Начать измерение
+        Stop Measuring|停止测量|Dejar de medir|Arrêter la mesure|Termina misurazione|測定を終了|Завершить измерение
+        In progress|进行中|En curso|En cours|In corso|測定中|Идёт измерение
+        Ready|就绪|Listo|Prêt|Pronto|準備完了|Готово
+        Design Tools Visible|设计工具已显示|Herramientas de diseño visibles|Outils de conception visibles|Strumenti di progettazione visibili|デザインツールを表示中|Инструменты дизайна видны
+        Live|实时|En vivo|En direct|In tempo reale|ライブ|В реальном времени
+        Frozen|已冻结|Congelada|Écran figé|Schermo bloccato|画面を固定中|Стоп-кадр
         Quit Schnaps|退出 Schnaps|Salir de Schnaps|Quitter Schnaps|Esci da Schnaps|Schnaps を終了|Завершить Schnaps
         Check for Updates…|检查更新…|Buscar actualizaciones…|Rechercher des mises à jour…|Cerca aggiornamenti…|アップデートを確認…|Проверить обновления…
         Cancel|取消|Cancelar|Annuler|Annulla|キャンセル|Отмена
@@ -142,6 +155,16 @@ private enum SchnapsTranslations {
         Select an area or point between edges first.|请先选择区域或将指针放在边缘之间。|Selecciona un área o apunta entre bordes.|Sélectionner une zone ou pointer entre les bords.|Seleziona un’area o punta tra i bordi.|領域を選択するか、エッジの間にカーソルを置いてください。|Выберите область или наведите указатель между краями.
         The screenshot could not be encoded.|无法编码截图。|No se pudo codificar la captura.|Impossible d’encoder la capture.|Impossibile codificare lo screenshot.|画像を変換できませんでした。|Не удалось закодировать снимок.
         Screenshot failed|截图失败|Error de captura|Échec de la capture|Screenshot non riuscito|画像の保存に失敗|Ошибка снимка
+        menu.Screenshot failed|截图失败|Error de captura|Capture échouée|Cattura fallita|画像の保存に失敗|Ошибка снимка
+        Screenshot copied|截图已复制|Captura copiada|Capture copiée|Immagine copiata|画像をコピー|Скопировано
+        Screenshot saved|截图已保存|Captura guardada|Image sauvée|Immagine salvata|画像を保存|Снимок сохранён
+        The screenshot could not be copied. Try again or save it to a file.|无法复制截图。请重试或将其保存到文件。|No se pudo copiar la captura. Vuelve a intentarlo o guárdala en un archivo.|Impossible de copier la capture. Réessayez ou enregistrez-la dans un fichier.|Impossibile copiare lo screenshot. Riprova o salvalo in un file.|画像をコピーできませんでした。再試行するか、ファイルに保存してください。|Не удалось скопировать снимок. Повторите попытку или сохраните его в файл.
+        Capture failed|无法截图|Error de captura|Capture échouée|Cattura fallita|画面取得に失敗|Ошибка захвата
+        Select an area|请选择区域|Selecciona área|Choisir une zone|Seleziona un’area|領域を選択|Нужна область
+        Pinned|已固定|Fijada|Épinglée|Fissata|固定しました|Закреплено
+        Cleared|已清除|Borradas|Effacées|Cancellate|消去しました|Очищено
+        Copied|已复制|Copiado|Copié|Copiato|コピーしました|Скопировано
+        Copy failed|复制失败|Error al copiar|Échec de la copie|Copia non riuscita|コピーできません|Ошибка копии
         Toggle screenshot padding|切换截图留白|Alternar margen de captura|Changer la marge de capture|Cambia margine screenshot|画像の余白を切り替え|Переключить отступ снимка
         Screen points|屏幕点|Puntos de pantalla|Points de l’écran|Punti schermo|画面のポイント|Пункты экрана
         Measurement pinned|测量已固定|Medida fijada|Mesure épinglée|Misura fissata|測定を固定しました|Измерение закреплено

@@ -19,6 +19,8 @@ enum MenuBarIconState: CaseIterable {
         case .marksVisible: "Design Tools Visible"
         }
     }
+
+    var isMeasuring: Bool { self == .findDimensions || self == .measureArea }
 }
 
 /// Consume the publishers' new values instead of reading @Published properties
@@ -26,6 +28,9 @@ enum MenuBarIconState: CaseIterable {
 @MainActor
 final class MenuBarStatus: ObservableObject {
     @Published private(set) var state: MenuBarIconState = .idle
+    @Published private(set) var notice: MeasurementNotice?
+    private(set) var lastNotice: MeasurementNotice?
+    private var expiry: Task<Void, Never>?
     private var measurement: MeasurementMode?
     private var designToolsActive = false
     private var subscription: AnyCancellable?
@@ -43,12 +48,38 @@ final class MenuBarStatus: ObservableObject {
             }
     }
     func measurementChanged(_ mode: MeasurementMode?) {
+        clearNotice()
         measurement = mode
         refresh()
     }
+
+    func show(_ notice: MeasurementNotice, for duration: Duration? = nil) {
+        expiry?.cancel()
+        // Units, mode and snap settings already have a dedicated line in the menu.
+        lastNotice = notice.kind == .setting ? nil : notice
+        self.notice = notice
+        expiry = Task { [weak self] in
+            try? await Task.sleep(for: duration ?? .seconds(notice.duration))
+            guard let self, !Task.isCancelled else { return }
+            // Keep the latest result in the menu until this tool finishes.
+            if measurement == nil { lastNotice = nil }
+            self.notice = nil
+        }
+    }
+
+    func clearNotice() {
+        expiry?.cancel()
+        expiry = nil
+        lastNotice = nil
+        if notice != nil { notice = nil }
+    }
+
     private func refresh() {
         let next = MenuBarIconState.resolve(measurement: measurement, designToolsActive: designToolsActive)
-        if state != next { state = next }
+        if state != next {
+            if next == .marksVisible { clearNotice() }
+            state = next
+        }
     }
 }
 

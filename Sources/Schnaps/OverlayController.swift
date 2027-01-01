@@ -42,8 +42,14 @@ final class OverlayController: NSObject {
     private let exportScreenshot: @MainActor (ScreenSnapshot, CGRect, Bool, Bool) throws -> Void
     var onActivationChanged: ((Bool) -> Void)?
     var onStateChanged: ((MeasurementMode?) -> Void)?
+    var onNotice: ((MeasurementNotice, NSScreen?) -> Bool)?
     var windows: [OverlayWindow] { session?.windows ?? [] }
     var isActive: Bool { session != nil }
+    var activeCanvas: MeasurementView? {
+        (windows.first(where: { $0.isKeyWindow })
+            ?? windows.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+            ?? windows.first)?.measurementView
+    }
 
     init(
         captureScreens: @escaping @MainActor () async throws -> [CGDirectDisplayID: ScreenSnapshot] = ScreenSnapshot.capture,
@@ -64,7 +70,10 @@ final class OverlayController: NSObject {
     }
 
     @objc private func preferencesChanged() {
-        for window in windows { window.measurementView.synchronizePreferences() }
+        for window in windows {
+            window.synchronizeMenuBar()
+            window.measurementView.synchronizePreferences()
+        }
     }
 
     func requestDimensions(using permission: ScreenRecordingPermission) {
@@ -123,6 +132,10 @@ final class OverlayController: NSObject {
                 guard let self, let session, let window, self.session === session else { return }
                 self.capture(in: session, window: window, region: region, copy: copy, togglePadding: togglePadding)
             }
+            view.onNotice = { [weak self, weak session, weak window] notice in
+                guard let self, let session, let window, self.session === session else { return false }
+                return self.onNotice?(notice, window.screen) ?? false
+            }
             view.initializePointer(at: pointer)
             window.makeFirstResponder(view)
             window.orderFrontRegardless()
@@ -138,14 +151,11 @@ final class OverlayController: NSObject {
     private func startInitialCapture(in session: Session) {
         session.initialCapture = Task { [weak self, weak session, captureScreens, canCapture] in
             let frames: [CGDirectDisplayID: ScreenSnapshot]
-            let failed: Bool
             do {
                 if canCapture() { frames = try await captureScreens() }
                 else { frames = [:] }
-                failed = false
             } catch {
                 frames = [:]
-                failed = true
                 if !Task.isCancelled { NSLog("Schnaps capture: %@", error.localizedDescription) }
             }
             guard let self, let session, self.session === session, !Task.isCancelled else { return }
@@ -155,7 +165,9 @@ final class OverlayController: NSObject {
                 let view = window.measurementView
                 if session.freeze, session.mode == .findDimensions { view.initializePointer(at: pointer) }
                 view.updateSnapshot(frames[window.displayID])
-                if failed, session.mode == .findDimensions { view.reportCaptureFailure() }
+            }
+            if session.mode == .findDimensions, let canvas = self.activeCanvas, canvas.captureSnapshot == nil {
+                canvas.reportCaptureFailure()
             }
             session.setPresentationSuppressed(false)
             // Focus only after taking the frozen screenshot so other apps keep dropdowns open.
@@ -276,7 +288,9 @@ final class OverlayController: NSObject {
                 guard let self, let session, self.session === session, !Task.isCancelled else { return }
                 try self.exportScreenshot(snapshot, region, copy, togglePadding)
                 session.export = nil
+                let screen = window?.screen
                 self.stop()
+                _ = self.onNotice?(MeasurementNotice(copy ? "Screenshot copied" : "Screenshot saved", kind: .success), screen)
             } catch {
                 guard let self, let session, self.session === session, !Task.isCancelled else { return }
                 // A failed write should be as retryable as a failed capture.
@@ -290,6 +304,12 @@ final class OverlayController: NSObject {
 }
 
 final class OverlayWindow: NSPanel {
+    static var measurementLevel: NSWindow.Level {
+        // Keep the whole desktop measurable when Schnaps is hidden from the menu bar.
+        if UserDefaults.standard.object(forKey: PreferenceKey.showMenuBar) as? Bool == false { return .screenSaver }
+        // Leave room above the canvas for the optional palette and the live system menu.
+        return NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue - 2)
+    }
     let displayID: CGDirectDisplayID
     let measurementView: MeasurementView
     var acceptsMeasurementFocus: Bool
@@ -307,12 +327,19 @@ final class OverlayWindow: NSPanel {
         // Animating a full-display screenshot looks like the desktop itself zooms.
         animationBehavior = .none
         isReleasedWhenClosed = false
-        level = .screenSaver
+        synchronizeMenuBar(on: screen)
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         acceptsMouseMovedEvents = true
         isRestorable = false
         hidesOnDeactivate = false
         contentView = measurementView
+    }
+
+    func synchronizeMenuBar(on display: NSScreen? = nil) {
+        let desired = Self.measurementLevel
+        guard level != desired, let screen = display ?? self.screen else { return }
+        level = desired
+        measurementView.menuBarInset = desired == .screenSaver ? 0 : max(0, screen.frame.maxY - screen.visibleFrame.maxY)
     }
 
     func focusSelection() {

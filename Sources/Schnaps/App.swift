@@ -31,7 +31,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let textInspector = TextInspectorWindow()
     private var toolOverlayMenuItems: [NSMenuItem] = []
     private let menuBarStatus = MenuBarStatus(designTools: .shared)
-    private var statusIconSubscription: AnyCancellable?
+    private var statusSubscription: AnyCancellable?
+    private var activityItem = NSMenuItem()
+    private var measureItem = NSMenuItem()
     private let updateChannels = UpdateChannelSettings()
     private lazy var updaterController = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: updateChannels, userDriverDelegate: nil)
     typealias RegisterShortcut = @MainActor (ShortcutBinding, UInt32) -> (() -> Void)?
@@ -71,10 +73,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         MeasurementPreferences.selectTolerance(MeasurementPreferences.selectedTolerance)
         updateDockVisibility()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusIconSubscription = menuBarStatus.$state.removeDuplicates().sink { [weak self] state in
-            self?.updateMenuBarIcon(state)
-        }
+        statusSubscription = menuBarStatus.$state.combineLatest(menuBarStatus.$notice)
+            .sink { [weak self] state, notice in self?.updateMenuBar(state, notice: notice) }
         overlay.onStateChanged = { [weak self] mode in self?.menuBarStatus.measurementChanged(mode) }
+        overlay.onNotice = { [weak self] notice, screen in
+            guard let self else { return false }
+            menuBarStatus.show(notice)
+            NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
+                .announcement: notice.detail,
+                .priority: (notice.kind == .warning ? NSAccessibilityPriorityLevel.medium : .low).rawValue
+            ])
+            guard let screen, screen.frame.maxY - screen.visibleFrame.maxY > 1,
+                  let item = statusItem, item.isVisible, let window = item.button?.window else { return false }
+            return window.isVisible && window.frame.intersects(screen.frame)
+        }
         toolOverlay.measure = { [weak self] in self?.start(mode: $0) }
         toolOverlay.activateTool = { [weak self] in self?.activateDesignTool($0) }
         toolOverlay.activateScreen = { [weak self] in self?.activateDesignTool(.screens, screenTemplate: $0) }
@@ -143,12 +155,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
-    private func updateMenuBarIcon(_ state: MenuBarIconState) {
-        guard let button = statusItem?.button else { return }
-        button.image = MenuBarIcon.image(for: state)
+    private func updateMenuBar(_ state: MenuBarIconState, notice: MeasurementNotice?) {
+        guard let statusItem, let button = statusItem.button else { return }
+        let image = MenuBarIcon.image(for: state)
+        let title = notice?.title ?? (state.isMeasuring ? L(state.title, compact: true) : "")
+        button.image = image
+        button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+        button.cell?.lineBreakMode = .byTruncatingTail
+        button.title = title
+        // Keep the click target and neighbouring items still as messages come and go.
+        statusItem.length = title.isEmpty ? NSStatusItem.variableLength : image.size.width + 124
         let name = ReleaseUpdates.enabled ? "Schnaps" : "SchnapsDebug"
         // A menu bar tooltip can become part of the frozen screen capture.
-        button.setAccessibilityLabel("\(name) — \(L(state.title))")
+        let tool = L(state.title)
+        let detail = notice?.detail
+        button.setAccessibilityLabel([name, tool, detail == tool ? nil : detail].compactMap { $0 }.joined(separator: " — "))
+    }
+
+    private func updateActivity() {
+        let canvas = overlay.activeCanvas
+        measureItem.title = L(canvas == nil ? "Start Measuring" : "Stop Measuring")
+        measureItem.action = canvas == nil ? #selector(startDefaultTool) : #selector(stopMeasuring)
+        activityItem.isHidden = canvas == nil
+        guard let canvas else {
+            activityItem.view = nil
+            return
+        }
+        let view = MeasurementStatusView(mode: canvas.mode, settings: canvas.statusSettings,
+                                         reading: canvas.statusReading, notice: menuBarStatus.lastNotice)
+        let header = NSHostingView(rootView: view)
+        header.setFrameSize(header.fittingSize)
+        activityItem.view = header
     }
 
     private var menuLanguage: String?
@@ -158,7 +195,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let statusItem else { return }
         toolOverlayMenuItems.removeAll()
         let menu = NSMenu()
-        menu.addItem(item("Start Measuring", action: #selector(startDefaultTool), key: ""))
+        menu.delegate = self
+        activityItem = NSMenuItem()
+        activityItem.isHidden = true
+        menu.addItem(activityItem)
+        measureItem = item("Start Measuring", action: #selector(startDefaultTool), key: "")
+        menu.addItem(measureItem)
         menu.addItem(.separator())
         menu.addItem(shortcutItem(.dimensions, action: #selector(findDimensions)))
         menu.addItem(shortcutItem(.area, action: #selector(measureArea)))
@@ -221,7 +263,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         defer { applyingPreferences = false }
         updateDockVisibility()
         let showMenuBar = UserDefaults.standard.bool(forKey: PreferenceKey.showMenuBar)
-        if statusItem.isVisible != showMenuBar { statusItem.isVisible = showMenuBar }
+        if statusItem.isVisible != showMenuBar {
+            statusItem.isVisible = showMenuBar
+            if overlay.isActive { toolOverlay.measurementChanged(true) }
+        }
         NSApp.appearance = MeasurementPreferences.appearance
         let language = UserDefaults.standard.string(forKey: PreferenceKey.language) ?? "system"
         let showAllTools = UserDefaults.standard.bool(forKey: PreferenceKey.showAllMenuBarTools)
@@ -230,7 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menuShowsAllTools = showAllTools
             buildMenus()
             settingsWindow?.title = L("Schnaps Settings")
-            updateMenuBarIcon(menuBarStatus.state)
+            updateMenuBar(menuBarStatus.state, notice: menuBarStatus.notice)
         }
     }
 
@@ -330,6 +375,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === statusItem?.menu {
+            updateActivity()
+            return
+        }
         let value = MeasurementPreferences.selectedTolerance.rawValue
         for entry in menu.items { entry.state = entry.tag == value ? .on : .off }
     }
@@ -364,6 +413,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         start(mode: MeasurementMode(rawValue: UserDefaults.standard.string(forKey: PreferenceKey.defaultTool) ?? "") ?? .findDimensions)
     }
 
+    @objc private func stopMeasuring() { overlay.stop() }
     @objc private func findDimensions() { start(mode: .findDimensions) }
     @objc private func measureArea() { start(mode: .area) }
 
@@ -501,6 +551,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        statusSubscription = nil
+        menuBarStatus.clearNotice()
         floatingEscape.update(active: false, blocked: false)
         NotificationCenter.default.removeObserver(self)
         removeHotKeys()

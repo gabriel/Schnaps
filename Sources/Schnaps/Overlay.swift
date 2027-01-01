@@ -8,7 +8,10 @@ final class MeasurementView: NSView {
     // Frozen panels defer focus until capture completes.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var isPresentationSuppressed = false {
-        didSet { needsDisplay = true }
+        didSet {
+            fallbackNotice?.isHidden = isPresentationSuppressed
+            needsDisplay = true
+        }
     }
     var pinned: [CGRect] = [] { didSet { needsDisplay = true } }
     var pinnedDistances: [DimensionSpan] = [] { didSet { needsDisplay = true } }
@@ -17,6 +20,12 @@ final class MeasurementView: NSView {
     var onClear: (() -> Void)?
     var onModeChanged: ((MeasurementMode) -> Void)?
     var onCapture: ((CGRect, Bool, Bool) -> Void)?
+    var onNotice: ((MeasurementNotice) -> Bool)?
+    var menuBarInset: CGFloat = 0
+    private var canvasBounds: CGRect {
+        CGRect(x: bounds.minX, y: bounds.minY + menuBarInset,
+               width: bounds.width, height: bounds.height - menuBarInset)
+    }
     private let scale: CGFloat
     private let freeze: Bool
     private var snapshot: ScreenSnapshot?
@@ -67,11 +76,9 @@ final class MeasurementView: NSView {
     private(set) var mode: MeasurementMode
     private var tolerance: Int
     private var tracking: NSTrackingArea?
-    private var message: String?
-    private var messageTimer: Timer?
+    private weak var fallbackNotice: CanvasNoticeView?
     private var interactionGeneration = UUID()
     private var useAlternativeColor = false
-    private var messageAlpha: CGFloat = 1
     private var presentation: MeasurementPresentation {
         var value = MeasurementPreferences.presentation
         value.unit = mode == .findDimensions ? .points : unit
@@ -157,7 +164,9 @@ final class MeasurementView: NSView {
         }
     }
 
-    func reportScreenshotError(_ text: String) { flash(text) }
+    func reportScreenshotError(_ text: String) {
+        notify(MeasurementNotice("Screenshot failed", detail: text, kind: .warning))
+    }
     private func dimensions(at point: CGPoint) -> Dimensions? {
         guard let found=snapshot?.dimensions(at:point,tolerance:tolerance) else { return nil }
         let d=UserDefaults.standard
@@ -470,7 +479,7 @@ final class MeasurementView: NSView {
             case "x": useAlternativeColor.toggle()
             case "k" where command:
                 if let onClear { onClear() } else { clearMeasurements() }
-                flash("Measurements cleared")
+                notify(MeasurementNotice("Cleared", detail: "Measurements cleared", kind: .success))
             case "z" where command:
                 if !pinned.isEmpty {
                     cancelMouseInteraction()
@@ -493,18 +502,18 @@ final class MeasurementView: NSView {
 
     private func toggleUnit() {
         guard mode == .area else {
-            flash("Screen points")
+            notify(MeasurementNotice("Screen points", kind: .info))
             return
         }
         unit = unit == .points ? .pixels : .points
         UserDefaults.standard.set(unit.rawValue, forKey: PreferenceKey.unit)
-        flash(unit == .points ? "Screen points" : "Display pixels")
+        notify(MeasurementNotice(unit == .points ? "Screen points" : "Display pixels"))
     }
     private func toggleMode() {
         let next: MeasurementMode = mode == .area ? .findDimensions : .area
         if let onModeChanged { onModeChanged(next) } else { setMode(next) }
-        if mode == .findDimensions && snapshot == nil { reportCaptureFailure() }
-        else { flash(mode.rawValue) }
+        if mode == .findDimensions && snapshot == nil && !isPresentationSuppressed { reportCaptureFailure() }
+        else { notify(MeasurementNotice(mode.rawValue)) }
     }
 
     func setMode(_ mode: MeasurementMode) {
@@ -514,19 +523,30 @@ final class MeasurementView: NSView {
     }
 
     func reportCaptureFailure() {
-        flash("Capture unavailable. R to retry, S to measure an area.")
+        notify(MeasurementNotice("Capture failed",
+            detail: "Capture unavailable. R to retry, S to measure an area.", kind: .warning))
     }
 
     private func cycleTolerance(backward: Bool) {
         let preset=MeasurementPreferences.selectedTolerance.cycled(backward:backward)
         MeasurementPreferences.selectTolerance(preset)
         synchronizePreferences()
-        if mode != .findDimensions { flash(toleranceTitle) }
+        notifyTolerance()
+    }
+
+    private func notifyTolerance() {
+        let title = L("Tolerance") + " \(tolerance)"
+        if mode == .findDimensions {
+            // The live measurement label already includes the preset on the canvas.
+            _ = onNotice?(MeasurementNotice(title, detail: toleranceTitle))
+        } else {
+            notify(MeasurementNotice(title, detail: toleranceTitle, kind: .info))
+        }
     }
 
     private func toggleAreaSnap() {
         MeasurementPreferences.snapDrawnAreas.toggle()
-        flash(MeasurementPreferences.snapDrawnAreas ? "Area snap on" : "Area snap off")
+        notify(MeasurementNotice(MeasurementPreferences.snapDrawnAreas ? "Area snap on" : "Area snap off"))
     }
 
     func synchronizeTolerance() { synchronizePreferences() }
@@ -582,6 +602,7 @@ final class MeasurementView: NSView {
         guard preset != current else { return }
         MeasurementPreferences.selectTolerance(preset)
         synchronizePreferences()
+        notifyTolerance()
     }
 
     private func pin() {
@@ -595,12 +616,13 @@ final class MeasurementView: NSView {
         } else { return }
         cancelMouseInteraction()
         updateLiveDimensions()
-        flash("Measurement pinned")
+        notify(MeasurementNotice("Pinned", detail: "Measurement pinned", kind: .success))
     }
     private func pinDistance(horizontal: Bool) {
         guard let dimensions = heldDimensions ?? liveDimensions else { return }
         pinnedDistances.append(horizontal ? dimensions.horizontal : dimensions.vertical)
-        flash(horizontal ? "Horizontal distance pinned" : "Vertical distance pinned")
+        notify(MeasurementNotice("Pinned", detail: horizontal ? "Horizontal distance pinned" : "Vertical distance pinned",
+                                 kind: .success))
     }
     func clearMeasurements() {
         pinned.removeAll()
@@ -619,6 +641,7 @@ final class MeasurementView: NSView {
         onClear = nil
         onModeChanged = nil
         onCapture = nil
+        onNotice = nil
     }
 
     private func resetTransientMeasurements() {
@@ -633,9 +656,7 @@ final class MeasurementView: NSView {
         toleranceScroll = nil
         modifierFlags = []
         showAlignment = false
-        messageTimer?.invalidate()
-        messageTimer = nil
-        message = nil
+        fallbackNotice?.removeFromSuperview()
         cancelMouseInteraction()
         liveDimensions = nil
         initialPointer = mode == .findDimensions ? cursor : nil
@@ -652,39 +673,46 @@ final class MeasurementView: NSView {
     private func copyDimensions(css: Bool) {
         guard let rect = selection ?? (heldDimensions ?? liveDimensions)?.rect ?? pinned.last else {
             if let distance = pinnedDistances.last {
-                pasteboard.clearContents()
-                pasteboard.setString(distancePresentation.distance(distance.length, scale: scale), forType: .string)
-                flash("Distance copied")
-            } else { flash("Move the pointer or drag a region first") }
+                copy(distancePresentation.distance(distance.length, scale: scale), detail: L("Distance copied"))
+            } else {
+                notify(MeasurementNotice("Select an area", detail: "Move the pointer or drag a region first", kind: .selectionHint))
+            }
             return
         }
         let value = presentation.clipboard(rect, scale: scale, forceCSS: css)
+        copy(value, detail: L("Copied") + "  " + value)
+    }
+
+    private func copy(_ value: String, detail: String) {
         pasteboard.clearContents()
-        pasteboard.setString(value, forType: .string)
-        flash("Copied  \(value)")
+        if pasteboard.setString(value, forType: .string) {
+            notify(MeasurementNotice("Copied", detail: detail, kind: .success))
+        } else {
+            notify(MeasurementNotice("Copy failed", kind: .warning))
+        }
     }
     private func captureScreenshot(copy: Bool, togglePadding: Bool) {
         guard let region=selection ?? (heldDimensions ?? liveDimensions)?.rect ?? pinned.last,
               region.width > 0, region.height > 0 else {
-            flash(L("Select an area or point between edges first.")); return
+            notify(MeasurementNotice("Select an area", detail: "Select an area or point between edges first.", kind: .selectionHint))
+            return
         }
         onCapture?(region,copy,togglePadding)
     }
-    private func flash(_ text: String) {
-        messageTimer?.invalidate(); message=L(text); messageAlpha=1; needsDisplay=true
-        let animated=UserDefaults.standard.bool(forKey:PreferenceKey.animations) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let start=Date()
-        messageTimer=Timer.scheduledTimer(withTimeInterval:animated ? 0.05 : 2,repeats:animated) { [weak self] timer in
-            guard let self else { timer.invalidate(); return }
-            let elapsed=Date().timeIntervalSince(start)
-            if elapsed >= 2 || !animated { timer.invalidate() }
-            MainActor.assumeIsolated {
-                if elapsed >= 2 || !animated { self.message=nil }
-                else { self.messageAlpha=CGFloat(min(1,elapsed/0.12)*min(1,max(0,(2-elapsed)/0.3))) }
-                self.needsDisplay=true
-            }
-        }
+    private func notify(_ notice: MeasurementNotice) {
+        fallbackNotice?.removeFromSuperview()
+        guard onNotice?(notice) != true else { return }
+        let controls = labelControls()
+        let target = controls.first { [.selection, .held, .live].contains($0.target) }?.group
+            ?? CGRect(origin: cursor, size: .zero).insetBy(dx: -8, dy: -8)
+        var obstacles = controls.map(\.group)
+        if let selection { obstacles.append(selection) }
+        let label = CanvasNoticeView(notice, around: target, in: canvasBounds.insetBy(dx: 8, dy: 8), avoiding: obstacles)
+        label.isHidden = isPresentationSuppressed
+        addSubview(label)
+        fallbackNotice = label
     }
+
     // Keep the selected color across the measurement. Auto contrast adds an outline.
     var measurementColor: NSColor {
         MeasurementPreferences.color(useAlternativeColor ? PreferenceKey.alternativeColor : PreferenceKey.overlayColor)
@@ -702,6 +730,12 @@ final class MeasurementView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        // Don't composite a frozen copy of the menu bar under the live one.
+        if menuBarInset > 0 {
+            NSColor.clear.setFill()
+            CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: menuBarInset).fill(using: .copy)
+            canvasBounds.clip()
+        }
         // Replace previously drawn pixels, retaining a hit-testable canvas.
         NSColor.black.withAlphaComponent(0.01).setFill()
         dirtyRect.fill(using: .copy)
@@ -745,15 +779,18 @@ final class MeasurementView: NSView {
                 drawSnapIcon(in: CGRect(x: control.label.midX - 8, y: control.label.maxY + 4, width: 16, height: 16))
             }
         }
-        if let message {
-            NSGraphicsContext.saveGraphicsState()
-            if let context=NSGraphicsContext.current?.cgContext { context.setAlpha(messageAlpha) }
-            let size = CGSize(width: labelWidth(message), height: OverlayLabelStyle.height)
-            let frame = CGRect(x: bounds.midX - size.width / 2, y: bounds.maxY - 46,
-                width: size.width, height: size.height)
-            drawPill(message, in: OverlayControlPlacement.clamped(frame, in: bounds.insetBy(dx: 8, dy: 8)))
-            NSGraphicsContext.restoreGraphicsState()
+    }
+
+    var statusSettings: String {
+        if mode == .findDimensions {
+            return L(MeasurementPreferences.snapDrawnAreas ? "Area snap on" : "Area snap off") + " · " + toleranceTitle
         }
+        return L(unit == .points ? "Screen points" : "Display pixels") + " · " + L(frozenImage == nil ? "Live" : "Frozen")
+    }
+
+    var statusReading: String? {
+        if let rect = selection ?? heldDimensions?.rect { return presentation.label(rect, scale: scale) }
+        return nil
     }
 
     private var toleranceTitle: String {
@@ -795,7 +832,7 @@ final class MeasurementView: NSView {
             let text = prefix + areaLabelText(rect)
             let group = AreaMeasurementLabel.frame(for: rect,
                 size: size(text, target: target, extraHeight: target == .selection && showsSnapIndicator ? 20 : 0),
-                in: bounds, avoiding: controls.map(\.group))
+                in: canvasBounds, avoiding: controls.map(\.group))
             append(target, text: text, group: group)
         }
         for (index, rect) in pinned.enumerated() { area(rect, target: .area(index), prefix: "\(index + 1)  ·  ") }
@@ -803,7 +840,7 @@ final class MeasurementView: NSView {
         func dimensions(_ value: Dimensions, target: ControlTarget) {
             let text = findDimensionsLabelText(value.rect)
             let center = CGPoint(x: value.vertical.start.x, y: value.horizontal.start.y)
-            let group = FindDimensionsLabel.frame(at: center, size: size(text, target: target), in: bounds,
+            let group = FindDimensionsLabel.frame(at: center, size: size(text, target: target), in: canvasBounds,
                 avoiding: controls.map(\.group))
             append(target, text: text, group: group)
         }
@@ -817,7 +854,7 @@ final class MeasurementView: NSView {
                 let text = distancePresentation.distance(span.length, scale: scale, horizontal: span.isHorizontal)
                 let target = ControlTarget.distances(index, 1)
                 append(target, text: text, group: DimensionLabelPlacement.frame(for: span,
-                    size: size(text, target: target), in: bounds, avoiding: controls.map(\.group)))
+                    size: size(text, target: target), in: canvasBounds, avoiding: controls.map(\.group)))
                 index += 1
             }
         }
@@ -829,7 +866,7 @@ final class MeasurementView: NSView {
                 y: guide.vertical ? 8 : guide.position + 10, width: size(text, target: target).width, height: labelHeight)
             let group = RulerCaptionPlacement.rect(preferred: preferred,
                 origin: guide.vertical ? CGPoint(x: guide.position, y: 0) : CGPoint(x: 0, y: guide.position),
-                angle: guide.vertical ? 90 : 0, bounds: bounds.insetBy(dx: 8, dy: 8),
+                angle: guide.vertical ? 90 : 0, bounds: canvasBounds.insetBy(dx: 8, dy: 8),
                 avoiding: controls.map(\.group), gap: 8)
             append(target, text: text, group: group)
         }

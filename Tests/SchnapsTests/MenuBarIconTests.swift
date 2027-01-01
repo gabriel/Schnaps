@@ -36,6 +36,38 @@ import Testing
     #expect(status.state == .idle)
 }
 
+@MainActor @Test func statusNoticesExpireIndependentlyOfTheToolAndNeverCrossSessions() async throws {
+    let suite = "Schnaps.Status.Tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let tools = DesignTools(defaults: defaults)
+    let status = MenuBarStatus(designTools: tools)
+    let copied = MeasurementNotice("Copied", detail: "width: 123px\nheight: 45px", kind: .success)
+    let error = MeasurementNotice("Screenshot failed", detail: "No access", kind: .warning)
+    status.measurementChanged(.area)
+    status.show(copied, for: .zero)
+    status.show(error)
+    await Task.yield()
+    #expect(status.notice == error)
+    #expect(status.lastNotice == error)
+    #expect(status.state == .measureArea)
+
+    status.show(copied, for: .zero)
+    for _ in 0..<100 where status.notice != nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(status.notice == nil)
+    #expect(status.lastNotice == copied)
+    #expect(status.state == .measureArea)
+    status.measurementChanged(.findDimensions)
+    #expect(status.notice == nil && status.lastNotice == nil)
+    status.show(error)
+    status.measurementChanged(nil)
+    #expect(status.state == .idle)
+    #expect(status.notice == nil && status.lastNotice == nil)
+    status.show(MeasurementNotice("Screenshot saved", kind: .success))
+    tools.loupe = true
+    #expect(status.state == .marksVisible && status.notice == nil)
+}
+
 @MainActor @Test func splitCaliperHasFourDistinctTemplateMasksAtBothDisplayScales() throws {
     for scale in [1, 2] {
         let size = 22 * scale
@@ -72,5 +104,25 @@ import Testing
             (0..<22).contains { y in (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0 }
         }
         #expect(badge)
+    }
+}
+
+extension OverlayStartupTests {
+    @Test func menuBarLabelsFitAndDistinguishSnapStatesInEveryLanguage() {
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: PreferenceKey.language)
+        defer { defaults.set(previous, forKey: PreferenceKey.language) }
+        let keys = ["Find Dimensions", "Measure Area", "Screen points", "Display pixels", "Area snap on",
+                    "Area snap off", "Capture failed", "Select an area", "Screenshot failed", "Screenshot copied",
+                    "Screenshot saved", "Pinned", "Cleared", "Copied", "Copy failed"]
+        for language in ["en", "zh-Hans", "es", "fr", "it", "ja", "ru"] {
+            defaults.set(language, forKey: PreferenceKey.language)
+            #expect(L("Area snap on", compact: true) != L("Area snap off", compact: true))
+            for key in keys {
+                let title = L(key, compact: true)
+                let width = (title as NSString).size(withAttributes: [.font: NSFont.menuBarFont(ofSize: 13)]).width
+                #expect(width <= 120, "\(language) · \(title)")
+            }
+        }
     }
 }
