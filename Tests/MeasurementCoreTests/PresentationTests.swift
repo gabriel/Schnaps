@@ -69,6 +69,20 @@ import Testing
     #expect(MeasurementSnapping.apply(dimensions, at: point).horizontal.length == 200)
 }
 
+@Test func capturedPixelEdgesSurviveConversionThroughDisplayPoints() {
+    let image = CGSize(width: 240, height: 180)
+    let horizontal = DimensionSpan(start: CGPoint(x: 89, y: 15), end: CGPoint(x: 99, y: 15))
+    let vertical = DimensionSpan(start: CGPoint(x: 96, y: 14), end: CGPoint(x: 96, y: 41))
+    let measured = Dimensions(horizontal: horizontal, vertical: vertical)
+    for (x, y) in [(1.0, 1.25), (1.5, 3.0), (2.0, 1.5), (1.25, 2.0)] {
+        let logical = measured.scaled(x: 1 / x, y: 1 / y).rect
+        #expect(ScreenshotGeometry.pixelRect(logical, scaleX: x, scaleY: y, imageSize: image) == measured.rect)
+    }
+    let fractional = measured.rect.insetBy(dx: -0.000001, dy: -0.000001)
+    #expect(ScreenshotGeometry.pixelRect(fractional, scaleX: 1, scaleY: 1, imageSize: image)
+        == measured.rect.insetBy(dx: -1, dy: -1))
+}
+
 @Test func screenshotPaddingClipsAndOptionTogglesIt() {
     let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
     let rect = CGRect(x: 5, y: 10, width: 80, height: 60)

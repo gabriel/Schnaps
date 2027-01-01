@@ -151,11 +151,15 @@ public enum ScreenshotGeometry {
             !rect.isNull, !rect.isEmpty, rect.minX.isFinite, rect.minY.isFinite,
             rect.maxX.isFinite, rect.maxY.isFinite
         else { return .null }
-        return CGRect(
-            x: floor(rect.minX * scaleX), y: floor(rect.minY * scaleY),
-            width: ceil(rect.maxX * scaleX) - floor(rect.minX * scaleX),
-            height: ceil(rect.maxY * scaleY) - floor(rect.minY * scaleY)
-        )
-        .intersection(CGRect(origin: .zero, size: imageSize))
+        // A measured pixel edge can move a few floating-point steps when converted
+        // to points and back. Keep genuinely fractional selections rounded outwards.
+        func edge(_ value: CGFloat) -> CGFloat {
+            let nearest = value.rounded()
+            return abs(nearest - value) <= 4 * value.ulp ? nearest : value
+        }
+        let left = floor(edge(rect.minX * scaleX)), top = floor(edge(rect.minY * scaleY))
+        let right = ceil(edge(rect.maxX * scaleX)), bottom = ceil(edge(rect.maxY * scaleY))
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+            .intersection(CGRect(origin: .zero, size: imageSize))
     }
 }
