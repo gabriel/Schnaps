@@ -842,7 +842,7 @@ final class DesignToolsController {
       target.makeKey()
       target.makeFirstResponder(target.contentView)
     }
-    if state.crosshair || state.loupe || screenPreview {
+    if state.crosshair || state.loupe {
       for window in windows { window.contentView?.needsDisplay = true }
     }
     if Date().timeIntervalSince(lastWindowUpdate) > 0.5 {
@@ -861,6 +861,9 @@ final class DesignToolsController {
         let frames = try await sampleScreens()
         guard !Task.isCancelled, let self, self.needsPixels, self.permission.granted else { return }
         self.snapshots = frames
+        // A screenshot can be requested before the next timer tick. Mark the
+        // new sample ready to draw as soon as it replaces the previous frame.
+        for window in self.windows { window.contentView?.needsDisplay = true }
       } catch { /* A transient capture failure keeps the last frame. */  }
     }
   }

@@ -144,6 +144,7 @@ final class ToolOverlayController: NSObject, NSWindowDelegate, NSPopoverDelegate
             window.level = paletteLevel
             window.backgroundColor = .clear
             window.isOpaque = false
+            window.animationBehavior = .none
             window.hasShadow = true
             window.isMovableByWindowBackground = true
             window.delegate = self

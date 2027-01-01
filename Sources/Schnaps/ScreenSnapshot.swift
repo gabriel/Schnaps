@@ -67,9 +67,18 @@ struct ScreenSnapshot: Sendable {
                 excluded.insert(window.windowNumber)
             }
         }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        CATransaction.flush()
+        var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         // Widen the ScreenCaptureKit ID. AppKit window numbers can be negative or outside UInt32.
-        let overlays = content.windows.filter { excluded.contains(Int($0.windowID)) }
+        var overlays = content.windows.filter { excluded.contains(Int($0.windowID)) }
+        // A new panel can already be visible in the next screenshot while missing
+        // from the window list. Bound retries in case it closes during discovery.
+        for _ in 0..<2 {
+            guard overlays.count < excluded.count else { break }
+            try await Task.sleep(for: .milliseconds(16))
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            overlays = content.windows.filter { excluded.contains(Int($0.windowID)) }
+        }
         var snapshots: [CGDirectDisplayID: ScreenSnapshot] = [:]
         for screen in NSScreen.screens {
             guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value,

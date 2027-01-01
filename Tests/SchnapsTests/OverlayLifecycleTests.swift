@@ -255,6 +255,7 @@ extension OverlayStartupTests {
             width: 240, height: 200), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
         panel.hasShadow = false
+        panel.animationBehavior = .none
         panel.backgroundColor = .green
         panel.orderFrontRegardless()
         defer { panel.close() }
@@ -287,7 +288,8 @@ extension OverlayStartupTests {
         }
         toolbar.setFrameOrigin(CGPoint(x: screen.frame.minX + 45, y: screen.frame.maxY - 171))
         toolbar.displayIfNeeded()
-        #expect(rightEdge(try await ScreenSnapshot.capture()[display]) > 240)
+        let toolbarCapture = try await ScreenSnapshot.capture()
+        #expect(rightEdge(toolbarCapture[display]) > 240)
         #expect(toolbar.isVisible)
         var exported: UInt8?
         let overlay = OverlayController(exportScreenshot: { frame, _, _, _ in exported = greenChannel(frame) })
@@ -357,6 +359,7 @@ extension OverlayStartupTests {
         let panel = NSPanel(contentRect: CGRect(x: screen.frame.minX + 40, y: screen.frame.maxY - 270,
             width: 250, height: 230), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .none
         panel.backgroundColor = .red
         panel.orderFrontRegardless()
         defer { panel.close() }
