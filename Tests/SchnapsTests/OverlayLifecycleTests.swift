@@ -263,15 +263,35 @@ extension OverlayStartupTests {
         func rightEdge(_ snapshot: ScreenSnapshot?) -> CGFloat {
             snapshot?.dimensions(at: point, tolerance: 12)?.horizontal.end.x ?? 0
         }
-        func greenChannel(_ frame: ScreenSnapshot) -> UInt8 {
-            let x = Int(point.x * frame.scaleX), y = Int(point.y * frame.scaleY)
+        func greenChannel(_ frame: ScreenSnapshot, at sample: CGPoint? = nil) -> UInt8 {
+            let x = Int((sample ?? point).x * frame.scaleX), y = Int((sample ?? point).y * frame.scaleY)
             return frame.pixels.bytes[(y * frame.pixels.width + x) * 4 + 1]
         }
 
         let cleanDesktop = try await ScreenSnapshot.capture()
         let reference = greenChannel(try #require(cleanDesktop[display]))
+        // The toolbar stays interactive above the canvas. Its old position must not
+        // appear in frozen pixels, live measurements or saved screenshots.
+        let palette = ToolOverlayController()
+        let frameKey = "NSWindow Frame SchnapsCompactToolPalette"
+        let savedFrame = defaults.object(forKey: frameKey)
+        let enabled = defaults.object(forKey: "showToolOverlay")
+        palette.setEnabled(true)
+        let toolbar = try #require(NSApp.windows.first { $0.delegate === palette })
+        defer {
+            palette.prepareToTerminate()
+            toolbar.close()
+            toolbar.setFrameAutosaveName("")
+            defaults.set(savedFrame, forKey: frameKey)
+            defaults.set(enabled, forKey: "showToolOverlay")
+        }
+        toolbar.setFrameOrigin(CGPoint(x: screen.frame.minX + 45, y: screen.frame.maxY - 171))
+        toolbar.displayIfNeeded()
+        #expect(rightEdge(try await ScreenSnapshot.capture()[display]) > 240)
+        #expect(toolbar.isVisible)
         var exported: UInt8?
         let overlay = OverlayController(exportScreenshot: { frame, _, _, _ in exported = greenChannel(frame) })
+        overlay.onActivationChanged = { palette.measurementChanged($0) }
         defer { overlay.stop() }
         overlay.toggle(mode: .findDimensions)
         let window = try #require(overlay.windows.first { $0.displayID == display })
@@ -295,6 +315,7 @@ extension OverlayStartupTests {
         for _ in 0..<100 where overlay.isActive { try await Task.sleep(for: .milliseconds(30)) }
         #expect(exported == reference)
         try #require(!overlay.isActive)
+        palette.setEnabled(false)
 
         let suite = UUID().uuidString
         let isolated = try #require(UserDefaults(suiteName: suite))
@@ -312,6 +333,19 @@ extension OverlayStartupTests {
         controller.activate(.loupe)
         for _ in 0..<100 where canvas.snapshot?() == nil { try await Task.sleep(for: .milliseconds(30)) }
         #expect(rightEdge(canvas.snapshot?()) > 240)
+
+        // The inspector's screenshot buttons are available while the popover overlaps the mark.
+        tools.hide()
+        palette.inspect()
+        let inspector = try #require(palette.inspectorWindow)
+        defer { palette.setEnabled(false) }
+        let center = CGPoint(x: inspector.frame.midX, y: inspector.frame.midY)
+        try #require(screen.frame.containsDesktopPoint(center))
+        panel.setFrame(inspector.frame, display: true)
+        let markerCapture = try await ScreenSnapshot.capture()
+        #expect(inspector.isVisible && toolbar.isVisible)
+        let frame = try #require(markerCapture[display])
+        #expect(greenChannel(frame, at: screen.frame.displayPoint(from: center)) == reference)
     }
 
     @Test(.enabled(if: TestSession.screenCapture), .timeLimit(.minutes(1)))

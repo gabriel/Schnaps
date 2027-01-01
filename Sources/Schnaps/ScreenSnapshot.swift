@@ -45,21 +45,31 @@ struct ScreenSnapshot: Sendable {
     }
 
     @MainActor static func capture() async throws -> [CGDirectDisplayID: ScreenSnapshot] {
-        try await capture(behind: [])
+        try await capture(includingMarks: true)
     }
 
     /// Even an empty measurement canvas has a hit-testable backing that darkens captured colors.
     /// Live tools also need to avoid sampling their own lines or magnifying the previous frame.
     /// Keep ordinary windows (including Schnaps previews) in the sample.
     @MainActor static func sample() async throws -> [CGDirectDisplayID: ScreenSnapshot] {
-        let canvases = NSApp.windows.filter { $0.isVisible && ($0 is OverlayWindow || $0 is DesignPanel) }
-        return try await capture(behind: Set(canvases.map(\.windowNumber)))
+        try await capture(includingMarks: false)
     }
 
-    @MainActor private static func capture(behind canvases: Set<Int>) async throws -> [CGDirectDisplayID: ScreenSnapshot] {
+    @MainActor private static func capture(includingMarks: Bool) async throws -> [CGDirectDisplayID: ScreenSnapshot] {
+        var excluded = Set<Int>()
+        for window in NSApp.windows where window.isVisible {
+            // The floating controls are still interactive above a frozen canvas.
+            // Including them would leave a second toolbar behind after moving it.
+            if let palette = window.delegate as? ToolOverlayController {
+                excluded.insert(window.windowNumber)
+                if let inspector = palette.inspectorWindow { excluded.insert(inspector.windowNumber) }
+            } else if !includingMarks && (window is OverlayWindow || window is DesignPanel) {
+                excluded.insert(window.windowNumber)
+            }
+        }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         // Widen the ScreenCaptureKit ID. AppKit window numbers can be negative or outside UInt32.
-        let overlays = content.windows.filter { canvases.contains(Int($0.windowID)) }
+        let overlays = content.windows.filter { excluded.contains(Int($0.windowID)) }
         var snapshots: [CGDirectDisplayID: ScreenSnapshot] = [:]
         for screen in NSScreen.screens {
             guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value,

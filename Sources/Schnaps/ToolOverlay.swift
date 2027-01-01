@@ -30,6 +30,9 @@ final class ToolOverlayController: NSObject, NSWindowDelegate, NSPopoverDelegate
     var showText: ((NSWindow) -> Void)?
     var beforeInspecting: (() -> Void)?
     var isEnabled: Bool { preferences.isEnabled }
+    var inspectorWindow: NSWindow? {
+        inspector?.isShown == true ? inspector?.contentViewController?.view.window : nil
+    }
 
     func restore() {
         if isEnabled { show() } else { inspector?.close(); panel?.orderOut(nil) }
