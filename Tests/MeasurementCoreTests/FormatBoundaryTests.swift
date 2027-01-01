@@ -42,6 +42,9 @@ import Testing
     for malformed in ["U++0041", "U+-0000"] {
         #expect(throws: TextCodecError.self) { try TextCodec.decode(malformed, from: .named) }
     }
+    for malformed in ["<41", "41>", "><4142>", "<<41>>"] {
+        #expect(throws: TextCodecError.self) { try TextCodec.decode(malformed, from: .nsData) }
+    }
     #expect(throws: ReleaseFeed.Failure.self) { try ReleaseFeed.entries(Data("<rss/>".utf8)) }
     #expect(throws: ReleasePlanning.Failure.self) {
         try ReleasePlanning.nextBeta(configured: "1.0.0", known: ["1.0.0-beta." + String(Int.max)])

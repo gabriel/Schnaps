@@ -69,9 +69,9 @@ public enum TextCodec {
       }
       return result
     case .bytes, .nsData:
-      let value = text.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(
-        in: CharacterSet(charactersIn: "<>"))
-      let hex = value.filter { !$0.isWhitespace }
+      let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+      let bytes = value.hasPrefix("<") && value.hasSuffix(">") ? value.dropFirst().dropLast() : value[...]
+      let hex = bytes.filter { !$0.isWhitespace }
       guard hex.count % 2 == 0, hex.allSatisfy({ $0.isHexDigit }) else {
         throw TextCodecError.invalid("Enter pairs of hexadecimal UTF-8 bytes.")
       }

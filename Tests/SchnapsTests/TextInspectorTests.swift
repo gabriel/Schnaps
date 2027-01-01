@@ -12,6 +12,10 @@ import Testing
   #expect(codes("U+1F680") == [0x1F680])
   #expect(codes("U+D7FF..U+E000") == [0xD7FF, 0xE000])
   #expect(codes("U+0000..U+10FFFF").count == 200)
+  #expect(codes("u+0041..0043") == [65, 66, 67])
+  for query in ["U++0041", "U+-0000", "U+0041..U++0042", "U+U+0041..0042", "U+00U+41..0042"] {
+    #expect(codes(query).isEmpty)
+  }
   #expect(codes("👩‍👩‍👧") == [0x1F469, 0x200D, 0x1F469, 0x200D, 0x1F467])
   #expect(codes("latin capital letter a").first == 65)
 }

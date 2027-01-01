@@ -14,11 +14,15 @@ struct UnicodeMatch: Sendable {
   static func search(_ value: String, fontName: String) -> [UnicodeMatch] {
     let normalized = value.lowercased()
     let awesome = fontName == "FontAwesome" || normalized.hasPrefix("fa-")
-    let range = value.uppercased().replacingOccurrences(of: "U+", with: "").components(
-      separatedBy: "..")
-    if range.count == 2, let first = UInt32(range[0], radix: 16),
-      let last = UInt32(range[1], radix: 16), first <= last, last <= 0x10ffff
-    {
+    func codePoint(_ token: String) -> UInt32? {
+      let digits = token.hasPrefix("u+") ? token.dropFirst(2) : token[...]
+      guard !digits.isEmpty, digits.allSatisfy(\.isHexDigit) else { return nil }
+      return UInt32(digits, radix: 16)
+    }
+    let range = normalized.components(separatedBy: "..")
+    if range.count > 1 {
+      guard range.count == 2, let first = codePoint(range[0]), let last = codePoint(range[1]),
+        first <= last, last <= 0x10ffff else { return [] }
       return Array(
         (first...last).lazy.compactMap { code in
           Unicode.Scalar(code).map {
@@ -26,7 +30,11 @@ struct UnicodeMatch: Sendable {
           }
         }.prefix(200))
     }
-    if awesome, !value.uppercased().hasPrefix("U+") {
+    if normalized.hasPrefix("u+") {
+      guard let code = codePoint(normalized), let scalar = Unicode.Scalar(code) else { return [] }
+      return [UnicodeMatch(value: code, name: scalar.properties.name ?? "Unnamed")]
+    }
+    if awesome {
       let text = normalized.hasPrefix("fa-") ? String(normalized.dropFirst(3)) : normalized
       let terms = text.split(whereSeparator: { $0 == " " || $0 == "-" })
       var seen = Set<UInt32>()
@@ -37,11 +45,6 @@ struct UnicodeMatch: Sendable {
         return UnicodeMatch(value: pair.value, name: "fa-" + pair.key, fontName: "FontAwesome")
       }
       return Array(icons.prefix(200))
-    }
-    if value.uppercased().hasPrefix("U+"), let code = UInt32(value.dropFirst(2), radix: 16),
-      let scalar = Unicode.Scalar(code)
-    {
-      return [UnicodeMatch(value: code, name: scalar.properties.name ?? "Unnamed")]
     }
     if value.count == 1 {
       return value.unicodeScalars.map {
