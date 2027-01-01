@@ -64,7 +64,30 @@ public enum TextCodec {
     switch format {
     case .plain: return text
     case .url:
-      guard let result = text.removingPercentEncoding else {
+      // Foundation on older systems consumes a leading percent-encoded UTF-8 BOM.
+      // Decode escapes as bytes so U+FEFF survives at every position.
+      func hexDigit(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 48...57: byte - 48
+        case 65...70: byte - 65 + 10
+        case 97...102: byte - 97 + 10
+        default: nil
+        }
+      }
+      var input = text.utf8.makeIterator()
+      var output: [UInt8] = []
+      output.reserveCapacity(text.utf8.count)
+      while let byte = input.next() {
+        if byte == UInt8(ascii: "%") {
+          guard let high = input.next().flatMap(hexDigit), let low = input.next().flatMap(hexDigit) else {
+            throw TextCodecError.invalid("Invalid percent encoding.")
+          }
+          output.append(high << 4 | low)
+        } else {
+          output.append(byte)
+        }
+      }
+      guard let result = String(validating: output, as: UTF8.self) else {
         throw TextCodecError.invalid("Invalid percent encoding.")
       }
       return result

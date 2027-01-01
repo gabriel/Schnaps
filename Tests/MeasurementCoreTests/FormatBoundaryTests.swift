@@ -6,7 +6,17 @@ import Testing
     let input = "\u{FEFF}A\u{0}😀"
     for format in TextEncodingFormat.allCases {
         let output = try TextCodec.decode(TextCodec.encode(input, as: format), from: format)
-        #expect(output.utf8.elementsEqual(input.utf8), "Changed bytes for \(format.rawValue)")
+        #expect(Array(output.utf8) == Array(input.utf8), "Changed bytes for \(format.rawValue)")
+    }
+}
+
+@Test func urlDecodingPreservesAllUTF8BytesAndLiteralPlusSigns() throws {
+    let input = "\u{FEFF}A\u{0}😀+\u{FEFF}"
+    #expect(TextCodec.encode(input, as: .url) == "%EF%BB%BFA%00%F0%9F%98%80%2B%EF%BB%BF")
+    let output = try TextCodec.decode("%ef%BB%bfA%00😀+%EF%BB%BF", from: .url)
+    #expect(Array(output.utf8) == Array(input.utf8))
+    for invalid in ["%", "%F", "%+1", "%GG", "%ef%bb", "%FF", "%C0%80"] {
+        #expect(throws: TextCodecError.self) { try TextCodec.decode(invalid, from: .url) }
     }
 }
 
