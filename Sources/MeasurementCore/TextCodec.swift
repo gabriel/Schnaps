@@ -94,10 +94,10 @@ public enum TextCodec {
       let regex = try NSRegularExpression(
         pattern: "&(#[xX][0-9a-fA-F]+|#[0-9]+|[A-Za-z][A-Za-z0-9]+);")
       let source = text as NSString
-      var result = text
-      for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length))
-        .reversed()
-      {
+      // Append untouched UTF-16 ranges once. Editing the entire string per reference is quadratic.
+      var result = ""
+      var start = 0
+      for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
         let entity = source.substring(with: match.range(at: 1))
         var decoded: String?
         if entity.hasPrefix("#") {
@@ -111,10 +111,16 @@ public enum TextCodec {
         } else {
           decoded = HTMLEntities.values[entity]
         }
-        if let decoded, let range = Range(match.range, in: result) {
-          result.replaceSubrange(range, with: decoded)
+        if let decoded {
+          if start < match.range.location {
+            result += source.substring(with: NSRange(location: start, length: match.range.location - start))
+          }
+          result += decoded
+          start = NSMaxRange(match.range)
         }
       }
+      if start == 0 { return text }
+      result += source.substring(from: start)
       return result
     case .cString:
       var input = Array(text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars)

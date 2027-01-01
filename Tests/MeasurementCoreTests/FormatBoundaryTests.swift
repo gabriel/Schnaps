@@ -10,6 +10,13 @@ import Testing
     }
 }
 
+@Test func longHTMLConversionPreservesBoundariesAndDecodesOnce() throws {
+    let source = "😀&amp;lt; &Unrecognized; &#x41;&#769; &NotEqualTilde;→"
+    let decoded = "😀&lt; &Unrecognized; A\u{301} ≂̸→"
+    let result = try TextCodec.decode(String(repeating: source, count: 5000), from: .html)
+    #expect(result.utf8.elementsEqual(String(repeating: decoded, count: 5000).utf8))
+}
+
 @Test func hueAndPlatformFormats() throws {
     for (hex, value) in [("000000", "0°, 0%, 0%"), ("FF00FF", "300°, 100%, 100%"),
                          ("00FF00", "120°, 100%, 100%"), ("0000FF", "240°, 100%, 100%")] {
